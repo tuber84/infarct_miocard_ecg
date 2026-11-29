@@ -1,6 +1,7 @@
 /** Публичный интерфейс ядра. Доступен в Node.js и в оболочках приложения. */
 export * from './types';
 export * from './ecg/ecgEngine';
+export * from './ecg/artifacts';
 export * from './ecg/localizer';
 export * from './content/coronaryCases';
 export * from './content/clinicalGuidelines';

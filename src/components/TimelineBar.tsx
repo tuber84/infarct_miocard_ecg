@@ -58,7 +58,7 @@ const TimelineBarComponent: React.FC<TimelineBarProps> = ({
         : 'Сравнить с ранней успешной реперфузией';
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
+    <div className="syngo-panel rounded-md border px-4 py-3 shadow-sm transition-colors">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
@@ -75,18 +75,14 @@ const TimelineBarComponent: React.FC<TimelineBarProps> = ({
                   type="button"
                   disabled={!isPathological}
                   onClick={() => onChangeTimeline(stage.timelineValue)}
-                  className={`rounded-lg px-2.5 py-1 text-left transition ${
-                    !isPathological
-                      ? 'cursor-not-allowed bg-slate-100 text-slate-400 dark:bg-slate-800/70 dark:text-slate-600'
-                      : isActive
-                        ? 'bg-red-700 text-white shadow-sm'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                  className={`px-2.5 py-1 text-left ${
+                    isActive && isPathological ? 'syngo-btn-red' : 'syngo-btn'
                   }`}
                 >
                   <div className="text-[11px] font-bold leading-tight">{stage.label}</div>
                   <div
                     className={`text-[9.5px] leading-tight ${
-                      isActive && isPathological ? 'text-red-100' : 'text-slate-500 dark:text-slate-400'
+                      isActive && isPathological ? 'text-red-100' : 'text-slate-600'
                     }`}
                   >
                     {stage.timeRange}
@@ -102,12 +98,12 @@ const TimelineBarComponent: React.FC<TimelineBarProps> = ({
           type="button"
           disabled={!canCompareReperfusion}
           onClick={onToggleReperfused}
-          className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
+          className={`flex items-center gap-2 px-3 py-1.5 text-xs font-bold ${
             !canCompareReperfusion
-              ? 'cursor-not-allowed border-slate-200 bg-slate-50 text-slate-400 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-600'
+              ? 'syngo-btn'
               : reperfused
-                ? 'border-emerald-500 bg-emerald-600 text-white shadow-sm hover:bg-emerald-700'
-                : 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-900/50'
+                ? 'syngo-btn-green'
+                : 'syngo-btn-red'
           }`}
         >
           {reperfused && canCompareReperfusion ? (

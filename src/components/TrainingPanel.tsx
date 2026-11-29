@@ -17,7 +17,7 @@ function References({ items }: { items: SourceReference[] }) {
   </li>)}</ul>;
 }
 
-const buttonClass = 'min-h-[44px] rounded-lg bg-red-700 px-4 py-2 font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40';
+const buttonClass = 'syngo-btn-red min-h-[44px] px-4 py-2 font-bold';
 const noop = () => {};
 const cases = [FIRST_CLINICAL_CASE, POSTERIOR_CLINICAL_CASE];
 const Heart3D = lazy(() => import('./Heart3D').then(module => ({ default: module.Heart3D })));
@@ -127,24 +127,24 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
     run(() => commit(answerQuestion(scenario, attempt, selection, new Date().toISOString(), evidence)));
   };
 
-  return <main className="mx-auto max-w-[1400px] space-y-5 p-4 pb-12 text-slate-900 dark:text-slate-100">
-    <nav aria-label="Клинические случаи" className="flex flex-wrap gap-2">
+  return <div className="syngo-surface min-h-screen text-slate-900 transition-colors dark:text-slate-100"><main className="mx-auto max-w-[1400px] space-y-4 p-4 pb-12">
+    <nav aria-label="Клинические случаи" className="syngo-card inline-flex flex-wrap gap-1 p-1">
       {cases.map(item => <button key={item.id} type="button" aria-pressed={scenario.id === item.id}
         onClick={() => onSelectScenario(item)}
-        className={`min-h-11 rounded-lg border px-3 py-2 text-sm font-semibold ${scenario.id === item.id
-          ? 'border-red-700 bg-red-700 text-white'
-          : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'}`}>{item.title}</button>)}
+        className={`min-h-[38px] px-3 py-1.5 text-sm font-bold ${scenario.id === item.id
+          ? 'syngo-btn-red'
+          : 'syngo-btn'}`}>{item.title}</button>)}
     </nav>
-    <header>
-      <p className="text-sm font-semibold text-red-700 dark:text-red-400">Клинический тренажёр · КР РФ, 2024</p>
-      <h1 className="mt-1 text-2xl font-bold">{scenario.title}</h1>
-      <p className="mt-2 text-sm text-slate-600 dark:text-slate-400">Синтетический учебный случай.</p>
+    <header className="syngo-panel rounded-md border p-4 shadow-sm">
+      <span className="syngo-tab">Клинический тренажёр · КР РФ, 2024</span>
+      <h1 className="mt-1.5 text-2xl font-bold">{scenario.title}</h1>
+      <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Синтетический учебный случай.</p>
     </header>
-    {storageError ? <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">{storageError}</p>
-      : <p role="status" className="text-xs text-slate-500 dark:text-slate-400">{attempt ? 'Попытка сохранена на этом устройстве.' : 'Ответы и этап прохождения сохраняются на этом устройстве.'}</p>}
+    {storageError ? <p role="alert" className="syngo-card border-l-4 border-l-amber-500 p-3 text-sm text-amber-900 dark:text-amber-200">{storageError}</p>
+      : <p role="status" className="text-xs text-slate-600 dark:text-slate-400">{attempt ? 'Попытка сохранена на этом устройстве.' : 'Ответы и этап прохождения сохраняются на этом устройстве.'}</p>}
     {actionError && <p role="alert" className="text-red-700 dark:text-red-400">{actionError}</p>}
 
-    {!attempt && <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+    {!attempt && <section className="syngo-panel rounded-md border p-6 shadow-sm">
       <h2 className="text-lg font-bold">От клинической ситуации к решению</h2>
       <p className="my-3 text-sm text-slate-600 dark:text-slate-300">{scenario === POSTERIOR_CLINICAL_CASE
         ? 'Изучите первую ЭКГ, выберите дополнительные отведения и найдите место обрыва контраста на С-дуге.'
@@ -153,11 +153,12 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
     </section>}
 
     {attempt && !view?.completed && <>
-      <nav ref={panelNavRef} aria-label="Разделы учебного этапа" className="sticky top-0 z-20 grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-white p-1 shadow-sm md:hidden dark:border-slate-800 dark:bg-slate-900">
+      <nav ref={panelNavRef} aria-label="Разделы учебного этапа" className="syngo-panel sticky top-0 z-20 grid grid-cols-3 gap-1 rounded-md border p-1 shadow-sm md:hidden">
         {([['patient', 'Условия'], ['data', step?.kind === 'ecg' ? 'ЭКГ' : angioStep ? 'КАГ' : 'Данные'], ['answer', 'Ответ']] as const).map(([id, label]) =>
-          <button key={id} aria-pressed={panel === id} className={`min-h-[44px] rounded-lg px-2 py-2 text-sm font-semibold ${panel === id ? 'bg-red-700 text-white' : 'text-slate-700 dark:text-slate-300'}`} onClick={() => showPanel(id)}>{label}</button>)}
+          <button key={id} aria-pressed={panel === id} className={`min-h-[44px] px-2 py-2 text-sm font-bold ${panel === id ? 'syngo-btn-red' : 'syngo-btn'}`} onClick={() => showPanel(id)}>{label}</button>)}
       </nav>
-      <section className={`${panel === 'patient' ? 'block' : 'hidden'} rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:block dark:border-slate-800 dark:bg-slate-900`}>
+      <section className={`${panel === 'patient' ? 'block' : 'hidden'} syngo-panel rounded-md border p-5 shadow-sm md:block`}>
+        <span className="syngo-tab mb-1.5">Пациент</span>
         <h2 className="font-bold">{patient.sex === 'female' ? 'Пациентка' : 'Пациент'} · {patient.ageYears} {ageUnits[ageForms.select(patient.ageYears)]}</h2>
         <p className="mt-2">{patient.complaint}</p>
         <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">{patient.history}</p>
@@ -165,19 +166,19 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
         <button className={`${buttonClass} mt-4 md:hidden`} onClick={() => showPanel('data')}>К данным этапа</button>
       </section>
       <section className="space-y-4" aria-label="Текущий этап">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="syngo-panel flex flex-wrap items-center justify-between gap-2 rounded-md border px-4 py-2.5 shadow-sm">
           <h2 className="text-xl font-bold">{step?.title}</h2>
-          <span className="text-sm text-slate-500 dark:text-slate-400">Этап {attempt.stepIndex + 1} из {scenario.steps.length}</span>
+          <span className="syngo-inset px-2.5 py-0.5 text-xs font-semibold text-slate-700 dark:text-slate-300">Этап {attempt.stepIndex + 1} из {scenario.steps.length}</span>
         </div>
         <div className={`${panel === 'data' ? 'block' : 'hidden'} min-w-0 space-y-4 md:block`}>
-        {step && 'text' in step && <p className="rounded-xl border border-slate-200 bg-white p-5 leading-relaxed dark:border-slate-800 dark:bg-slate-900">{step.text}</p>}
-        {markingRequired && <p className="text-sm">Отметьте на ленте отведения, которые привлекли ваше внимание.</p>}
+        {step && 'text' in step && <p className="syngo-panel rounded-md border p-5 leading-relaxed shadow-sm">{step.text}</p>}
+        {markingRequired && <p className="text-sm font-medium">Отметьте на ленте отведения, которые привлекли ваше внимание.</p>}
         {step?.kind === 'ecg' && <TrainingEcg key={step.id} step={step}
           leadMarking={markingRequired ? { marked: view?.evidence?.markedLeads ?? markedLeads,
             onToggle: view?.feedback ? undefined : lead => setMarkedLeads(previous =>
               previous.includes(lead) ? previous.filter(id => id !== lead) : [...previous, lead]) } : undefined} />}
         {angioStep && <Suspense fallback={loadingAngiography}>
-          {!view?.feedback && <p className="text-sm">Выберите проекцию и бассейн, нажмите «Болюс», затем укажите место обрыва контраста.</p>}
+          {!view?.feedback && <p className="text-sm font-medium">Выберите проекцию и бассейн, нажмите «Болюс», затем укажите место обрыва контраста.</p>}
           <Heart3D key={attempt.id} activeCaseId={angioStep.profileId} dominance={angioStep.dominance} timeline={0} reperfused={false}
             isDark={isDark} onSelectCase={id => setSelection(id)}
             exercise={{ targets: angioStep.targets, selected: (view?.selectedChoiceId ?? selection) as CaseId,
@@ -185,17 +186,17 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
         </Suspense>}
         {view?.question && <button className={`${buttonClass} md:hidden`} onClick={() => showPanel('answer')}>К ответу</button>}
         </div>
-        {view?.question && <section className={`${panel === 'answer' ? 'block' : 'hidden'} rounded-xl border border-slate-200 bg-white p-5 shadow-sm md:block dark:border-slate-800 dark:bg-slate-900`}>
+        {view?.question && <section className={`${panel === 'answer' ? 'block' : 'hidden'} syngo-panel rounded-md border p-5 shadow-sm md:block`}>
           <fieldset disabled={!!view.feedback || (!!angioStep && !recordedView)}>
             <legend className="mb-3 text-lg font-bold">{view.question.prompt}</legend>
-            <div className="space-y-2">{view.question.choices.map(choice => <label key={choice.id} className="flex cursor-pointer items-start gap-3 rounded-lg border border-slate-200 p-3 has-[:checked]:border-red-700 has-[:checked]:bg-red-50 dark:border-slate-700 dark:hover:border-slate-600 dark:has-[:checked]:border-red-500 dark:has-[:checked]:bg-red-950/35">
+            <div className="space-y-2">{view.question.choices.map(choice => <label key={choice.id} className="syngo-card flex cursor-pointer items-start gap-3 p-3 transition-all has-[:checked]:border-red-700 has-[:checked]:bg-red-50/80 dark:has-[:checked]:border-red-500 dark:has-[:checked]:bg-red-950/35">
               <input className="mt-1" type="radio" name={view.question!.id} value={choice.id} checked={(view.selectedChoiceId ?? selection) === choice.id} onChange={() => setSelection(choice.id)} />
               <span>{choice.text}</span>
             </label>)}</div>
           </fieldset>
           {markingRequired && <p className="mt-3 text-sm">Отмеченные отведения · {(view.evidence?.markedLeads ?? markedLeads).join(', ') || 'Выберите на ленте'}</p>}
           {!view.feedback && <button className={`${buttonClass} mt-4`} disabled={!canAnswer} onClick={submit}>Зафиксировать ответ</button>}
-          {view.feedback && <div role="status" className={`mt-4 rounded-lg p-4 ${view.feedback.correct ? 'bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-100' : 'bg-amber-50 dark:bg-amber-950/40 dark:text-amber-100'}`}>
+          {view.feedback && <div role="status" className={`syngo-card mt-4 border-l-4 p-4 ${view.feedback.correct ? 'border-l-emerald-600' : 'border-l-amber-500'}`}>
             <p className="font-bold">{view.feedback.correct ? 'Ответ верный' : 'Ответ требует пересмотра'}</p>
             <p className="mt-2 leading-relaxed">{view.feedback.explanation}</p>
             <References items={view.feedback.references} />
@@ -211,13 +212,13 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
       </section>
     </>}
 
-    {view?.completed && view.debrief && <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-      <p className="font-semibold text-red-700 dark:text-red-400">Случай завершён · Верно {view.score} из {view.totalQuestions}</p>
+    {view?.completed && view.debrief && <section className="syngo-panel space-y-4 rounded-md border p-6 shadow-sm">
+      <span className="syngo-tab">Случай завершён · Верно {view.score} из {view.totalQuestions}</span>
       <h2 className="text-2xl font-bold">{view.debrief.diagnosis}</h2>
       <p className="leading-relaxed text-slate-700 dark:text-slate-300">{view.debrief.explanation}</p>
       <References items={view.debrief.references} />
       <h3 className="text-lg font-bold">Ваши решения</h3>
-      {view.results.map(result => <article key={result.questionId} className={`rounded-lg border p-4 ${result.correct ? 'border-emerald-200 dark:border-emerald-800/70 dark:bg-emerald-950/20' : 'border-amber-300 dark:border-amber-800/70 dark:bg-amber-950/20'}`}>
+      {view.results.map(result => <article key={result.questionId} className={`syngo-card border-l-4 p-4 ${result.correct ? 'border-l-emerald-600' : 'border-l-amber-500'}`}>
         <p className="font-semibold">{result.correct ? 'Верно' : 'Повторить'} · {result.prompt}</p>
         <p className="mt-1 text-sm">Ваш ответ: {result.choice}</p>
         {result.evidence?.markedLeads && <p className="mt-1 text-sm">Отмеченные отведения · {result.evidence.markedLeads.join(', ')}</p>}
@@ -227,7 +228,7 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
       <p className="text-xs text-slate-500 dark:text-slate-400">{scenario.review.note}</p>
       <div className="flex flex-wrap gap-3">
         <button className={buttonClass} onClick={start}>Пройти ещё раз</button>
-        <button className="rounded-lg border border-slate-300 px-4 py-2 font-semibold hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800" onClick={() => {
+        <button className="syngo-btn px-4 py-2 font-bold" onClick={() => {
           const firstEcg = scenario.steps.find(item => item.kind === 'ecg');
           if (firstEcg) onOpenAtlas(firstEcg.profileId);
         }}>Изучить анатомию в атласе</button>
@@ -250,13 +251,13 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
       })}
     </section>}
 
-    {attempts.some(a => a.completedAt) && <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-      <h2 className="font-bold">Завершённые попытки</h2>
+    {attempts.some(a => a.completedAt) && <section className="syngo-panel rounded-md border p-5 shadow-sm">
+      <span className="syngo-tab mb-1.5">Завершённые попытки</span>
       <p className="mb-2 text-xs text-slate-500 dark:text-slate-400">Хранятся последние 20 попыток на этом устройстве, включая текущую.</p>
       <ul className="space-y-2 text-sm text-slate-700 dark:text-slate-300">{attempts.filter(a => a.completedAt).slice().reverse().map(a => {
         const result = getTrainingView(scenario, a);
         return <li key={a.id}>{new Date(a.completedAt!).toLocaleString('ru-RU')} · Верно {result.score} из {result.totalQuestions}</li>;
       })}</ul>
     </section>}
-  </main>;
+  </main></div>;
 }

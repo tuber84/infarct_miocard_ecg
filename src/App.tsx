@@ -126,24 +126,20 @@ export default function App() {
     <>
       <nav
         aria-label="Режим приложения"
-        className="safe-top safe-x flex items-center gap-2 border-b border-slate-200 bg-white pb-2 transition-colors dark:border-slate-800 dark:bg-slate-900"
+        className="safe-top safe-x syngo-panel flex items-center gap-2 border-b pb-2 transition-colors"
       >
         <button
           onClick={() => navigateToMode('atlas')}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            mode === 'atlas'
-              ? 'bg-red-700 text-white'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+          className={`px-4 py-1.5 text-sm font-bold ${
+            mode === 'atlas' ? 'syngo-btn-red' : 'syngo-btn'
           }`}
         >
           Атлас
         </button>
         <button
           onClick={() => navigateToMode('training')}
-          className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
-            mode === 'training'
-              ? 'bg-red-700 text-white'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+          className={`px-4 py-1.5 text-sm font-bold ${
+            mode === 'training' ? 'syngo-btn-red' : 'syngo-btn'
           }`}
         >
           Тренировка
@@ -154,16 +150,16 @@ export default function App() {
           aria-label="Переключить тему"
           aria-pressed={theme === 'dark'}
           title={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          className="syngo-btn ml-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold"
         >
           {theme === 'dark' ? (
             <>
-              <Sun className="h-4 w-4 text-amber-400" />
+              <Sun className="h-4 w-4 text-amber-600" />
               <span className="hidden sm:inline">Светлая</span>
             </>
           ) : (
             <>
-              <Moon className="h-4 w-4 text-slate-600" />
+              <Moon className="h-4 w-4 text-slate-700" />
               <span className="hidden sm:inline">Тёмная</span>
             </>
           )}

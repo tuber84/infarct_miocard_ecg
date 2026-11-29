@@ -97,8 +97,8 @@ const LeadCard: React.FC<LeadCardProps> = React.memo(({
           : !manualMode && badge.tone === 'hyper'
             ? 'border-amber-400 bg-amber-50/60 ring-1 ring-amber-300/60 dark:border-amber-500/70 dark:bg-amber-950/35 dark:ring-amber-500/30'
             : isRecommendedExtra
-              ? 'border-amber-300 bg-amber-50/30 hover:border-amber-400 dark:border-amber-700/70 dark:bg-amber-950/20 dark:hover:border-amber-500'
-              : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-slate-600';
+              ? 'border-amber-400 bg-amber-50/40 hover:border-amber-500 dark:border-amber-600/80 dark:bg-amber-950/25 dark:hover:border-amber-500'
+              : 'syngo-card hover:brightness-105';
 
   const pathD = useMemo(
     () => buildMiniLeadPath(lead, profile, stageMods, qrsPattern),
@@ -121,7 +121,7 @@ const LeadCard: React.FC<LeadCardProps> = React.memo(({
       type="button"
       onClick={() => onToggleLeadManual(lead)}
       title="Клик: ST↑ → ST↓ → T↓ → Сброс"
-      className={`group flex flex-col justify-between rounded-lg border px-2 py-1.5 text-left transition-all ${cardBorder}`}
+      className={`group flex flex-col justify-between rounded-[2px] border px-2 py-1.5 text-left transition-all ${cardBorder}`}
     >
       <div className="flex w-full items-center justify-between gap-1">
         <span className="text-xs font-bold text-slate-900 dark:text-slate-100">{lead}</span>
@@ -216,13 +216,11 @@ const LeadCardsPanelComponent: React.FC<LeadCardsPanelProps> = ({
   );
 
   return (
-    <div className="flex h-full flex-col rounded-xl border border-slate-200 bg-white shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+    <div className="syngo-panel flex h-full flex-col rounded-md border shadow-sm transition-colors">
+      <div className="flex items-center justify-between border-b border-slate-300/70 px-3 py-2 dark:border-slate-700/70">
         <div>
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            Отведения и карта ЭКГ
-          </h2>
-          <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+          <span className="syngo-tab mb-1">Отведения и карта ЭКГ</span>
+          <p className="text-[10.5px] text-slate-600 dark:text-slate-300">
             1 = <span className="font-semibold text-red-600 dark:text-red-400">ST↑</span>, 2 ={' '}
             <span className="font-semibold text-blue-600 dark:text-blue-400">ST↓</span>, 3 ={' '}
             <span className="font-semibold text-violet-600 dark:text-violet-400">T↓</span>, 4 = сброс
@@ -232,7 +230,7 @@ const LeadCardsPanelComponent: React.FC<LeadCardsPanelProps> = ({
           <button
             type="button"
             onClick={onResetManual}
-            className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="syngo-btn flex items-center gap-1 px-2 py-1 text-[11px] font-bold"
           >
             <RotateCcw className="h-3 w-3" />
             Сброс
@@ -243,29 +241,29 @@ const LeadCardsPanelComponent: React.FC<LeadCardsPanelProps> = ({
       <div className="flex-1 overflow-y-auto p-2.5">
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Конечности
             </div>
             <div className="flex flex-col gap-1.5">{LIMB_LEADS.map(renderLeadCard)}</div>
           </div>
           <div>
-            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
               Грудные
             </div>
             <div className="flex flex-col gap-1.5">{CHEST_LEADS.map(renderLeadCard)}</div>
           </div>
         </div>
 
-        <div className="mt-2.5 border-t border-slate-100 pt-2 dark:border-slate-800">
+        <div className="mt-2.5 border-t border-slate-300/70 pt-2 dark:border-slate-700/70">
           <button
             type="button"
             onClick={() => setShowExtra((s) => !s)}
-            className="flex w-full items-center justify-between rounded-md bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="syngo-btn flex w-full items-center justify-between px-2 py-1.5 text-[11px] font-bold"
           >
             <span className="flex items-center gap-1.5">
               Доп. отведения (V3R–V4R, V7–V9)
               {recommendedExtraLeads.length > 0 && (
-                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold text-amber-800 dark:bg-amber-950/70 dark:text-amber-300">
+                <span className="rounded-[2px] bg-amber-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
                   Рекомендованы
                 </span>
               )}

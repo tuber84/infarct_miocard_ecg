@@ -9,6 +9,7 @@ import {
   StageModifiers,
   StagePreset,
 } from '../types';
+import { sampleArtifactMv } from './artifacts';
 
 export const STAGE_PRESETS: StagePreset[] = [
   {
@@ -960,21 +961,12 @@ export function generateLeadSignal(
   const effectiveHr = getEffectiveHeartRate(heartRate, options.aivr);
   const beatDuration = 60 / effectiveHr;
 
-  // Уникальная фаза для лёгких реалистичных артефактов, чтобы отведения отличались естественно
-  const leadSeed = leadId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-
   for (let i = 0; i < numSamples; i++) {
     const absTime = timeOffsetSec + i / sampleRate;
     let val = sampleEcgAtTimeMv(absTime, beatDuration, leadId, shiftProfile, stageMods, options);
 
     if (options.artifacts) {
-      const drift =
-        0.032 * Math.sin(2 * Math.PI * 0.27 * absTime + leadSeed * 0.4) +
-        0.014 * Math.sin(2 * Math.PI * 0.11 * absTime + leadSeed);
-      const emg =
-        0.011 * Math.sin(2 * Math.PI * 37.3 * absTime + leadSeed) +
-        0.008 * Math.cos(2 * Math.PI * 61.7 * absTime + leadSeed * 1.7);
-      val += drift + emg;
+      val += sampleArtifactMv(leadId, absTime);
     }
 
     output[i] = val;

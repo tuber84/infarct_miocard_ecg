@@ -33,7 +33,9 @@
 }
 
 .fluoro-detector {
-  background: radial-gradient(ellipse at center, transparent 45%, rgb(0 0 0 / 15%) 100%);
+  background:
+    radial-gradient(circle at 50% 45%, rgb(255 255 255 / 14%) 0%, transparent 48%),
+    radial-gradient(ellipse at center, transparent 42%, rgb(0 0 0 / 28%) 100%);
 }
 
 .fluoro-detector::after {
@@ -54,6 +56,187 @@
   25% { transform: translate(11px, -7px); }
   50% { transform: translate(-13px, 4px); }
   75% { transform: translate(3px, 15px); }
+}
+
+/* Стилизация пульта и интерфейса под Siemens syngo / AXIOM-Artis */
+.syngo-surface {
+  background-color: #cbd5e4;
+}
+
+html.dark .syngo-surface {
+  background-color: #0c101d;
+}
+
+.syngo-panel {
+  background: linear-gradient(180deg, #e3e8f3 0%, #d4dceb 100%);
+  border-color: #93a1be;
+  color: #0f172a;
+}
+
+html.dark .syngo-panel {
+  background: linear-gradient(180deg, #1b2236 0%, #141928 100%);
+  border-color: #3a466b;
+  color: #e2e8f0;
+}
+
+.syngo-card {
+  background: #edf1f8;
+  border: 1px solid #9ba9c7;
+  border-radius: 3px;
+}
+
+html.dark .syngo-card {
+  background: #202840;
+  border: 1px solid #495985;
+}
+
+.syngo-inset {
+  background: #f8fafd;
+  border: 1px solid #aebbd6;
+  border-radius: 2px;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+html.dark .syngo-inset {
+  background: #141a2b;
+  border: 1px solid #3c4a73;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.syngo-select {
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 2px;
+  border-top: 1px solid #6b7896;
+  border-left: 1px solid #7d8ba9;
+  border-right: 1px solid #e2e8f0;
+  border-bottom: 1px solid #f1f5f9;
+  box-shadow: inset 0 1px 1px rgba(15, 23, 42, 0.12);
+}
+
+html.dark .syngo-select {
+  background: #141a2b;
+  color: #e2e8f0;
+  border-top: 1px solid #2b3552;
+  border-left: 1px solid #323e61;
+  border-right: 1px solid #4c5d8f;
+  border-bottom: 1px solid #5669a1;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.syngo-tab {
+  display: inline-block;
+  background: linear-gradient(180deg, #9bb0eb 0%, #738bd4 100%);
+  color: #0b1120;
+  border: 1px solid #b8c7f2;
+  border-bottom: none;
+  border-radius: 2px 2px 0 0;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.syngo-btn {
+  background: linear-gradient(180deg, #e2e6f0 0%, #bcc4d8 100%);
+  color: #111827;
+  border-radius: 2px;
+  border-top: 1px solid #ffffff;
+  border-left: 1px solid #f1f5f9;
+  border-right: 1px solid #525b73;
+  border-bottom: 1px solid #3f475c;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
+  transition: filter 0.1s ease, transform 0.05s ease;
+}
+
+.syngo-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.syngo-btn:active:not(:disabled) {
+  background: linear-gradient(180deg, #b5bdd2 0%, #d7dceb 100%);
+  border-top-color: #3f475c;
+  border-left-color: #525b73;
+  border-right-color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+.syngo-btn-active {
+  background: linear-gradient(180deg, #ffffff 0%, #dbe6ff 100%);
+  color: #0b1530;
+  border-radius: 2px;
+  border: 1px solid #8ea8f0;
+  box-shadow: inset 0 1px 3px rgba(30, 58, 138, 0.35), 0 0 0 1px rgba(147, 197, 253, 0.45);
+}
+
+.syngo-btn-blue {
+  background: linear-gradient(180deg, #7f97e2 0%, #526bc0 100%);
+  color: #ffffff;
+  border-radius: 2px;
+  border-top: 1px solid #bac9f7;
+  border-left: 1px solid #9db2f0;
+  border-right: 1px solid #2b3b75;
+  border-bottom: 1px solid #212e5e;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.syngo-btn-blue:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.syngo-btn-red {
+  background: linear-gradient(180deg, #dc4c4c 0%, #a82424 100%);
+  color: #ffffff;
+  border-radius: 2px;
+  border-top: 1px solid #f59b9b;
+  border-left: 1px solid #ea7878;
+  border-right: 1px solid #5c1010;
+  border-bottom: 1px solid #450a0a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.syngo-btn-red:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.syngo-btn-amber {
+  background: linear-gradient(180deg, #ebb038 0%, #c9830c 100%);
+  color: #ffffff;
+  border-radius: 2px;
+  border-top: 1px solid #fde68a;
+  border-left: 1px solid #fcd34d;
+  border-right: 1px solid #78350f;
+  border-bottom: 1px solid #592508;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.syngo-btn-amber:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.syngo-btn-green {
+  background: linear-gradient(180deg, #2fb872 0%, #15804b 100%);
+  color: #ffffff;
+  border-radius: 2px;
+  border-top: 1px solid #86efac;
+  border-left: 1px solid #6ee7b7;
+  border-right: 1px solid #064e3b;
+  border-bottom: 1px solid #04382a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+.syngo-btn-green:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.syngo-btn:disabled,
+.syngo-btn-red:disabled,
+.syngo-btn-blue:disabled,
+.syngo-btn-amber:disabled,
+.syngo-btn-green:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* Тонкие кастомные скроллбары */

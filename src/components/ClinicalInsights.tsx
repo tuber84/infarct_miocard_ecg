@@ -27,22 +27,22 @@ const ClinicalInsightsComponent: React.FC<ClinicalInsightsProps> = ({
 }) => {
   const guidance = getClinicalGuidance(caseId);
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-100 pb-2.5 dark:border-slate-800">
+    <div className="syngo-panel rounded-md border p-4 shadow-sm transition-colors">
+      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-300/70 pb-2.5 dark:border-slate-700/70">
         <div>
-          <span className="text-[10.5px] font-bold uppercase tracking-wider text-red-700 dark:text-red-400">
+          <span className="syngo-tab mb-1">
             {manualMode ? 'Разбор похожего учебного сценария' : 'Клинический разбор и тактика'}
           </span>
           <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
             {arteryName} — <span className="font-semibold text-slate-700 dark:text-slate-300">{segmentLabel}</span>
           </h3>
         </div>
-        <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+        <span className="syngo-inset px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200">
           Зона: {territoryName}
         </span>
       </div>
 
-      <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+      <div className="syngo-card mb-3 p-3 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
         <p className="font-semibold text-slate-900 dark:text-slate-100">Основа: клинические рекомендации РФ, 2024</p>
         <p className="mt-1">{guidance.context}</p>
         <p className="mt-1">{guidance.timing}</p>
@@ -64,7 +64,7 @@ const ClinicalInsightsComponent: React.FC<ClinicalInsightsProps> = ({
       </div>
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         {/* 1. Ключевые критерии ЭКГ */}
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+        <div className="syngo-card border-l-2 border-l-red-600 p-3 dark:border-l-red-500">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
             <CheckCircle2 className="h-4 w-4 text-red-600 dark:text-red-400" />
             Ключевые критерии ЭКГ
@@ -80,7 +80,7 @@ const ClinicalInsightsComponent: React.FC<ClinicalInsightsProps> = ({
         </div>
 
         {/* 2. Рентгеноперационная: риски и тактика */}
-        <div className="rounded-lg border border-red-200 bg-red-50/50 p-3 dark:border-red-900/60 dark:bg-red-950/30">
+        <div className="syngo-card border-l-2 border-l-rose-700 p-3 dark:border-l-rose-500">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-red-900 dark:text-red-300">
             <AlertTriangle className="h-4 w-4 text-red-600 dark:text-red-400" />
             Рентгеноперационная (Cath Lab)
@@ -96,7 +96,7 @@ const ClinicalInsightsComponent: React.FC<ClinicalInsightsProps> = ({
         </div>
 
         {/* 3. Реципрокные изменения и доп. отведения */}
-        <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
+        <div className="syngo-card border-l-2 border-l-blue-600 p-3 dark:border-l-blue-500">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-blue-900 dark:text-blue-300">
             <ArrowLeftRight className="h-4 w-4 text-blue-600 dark:text-blue-400" />
             Реципрокность и доп. отведения
@@ -112,7 +112,7 @@ const ClinicalInsightsComponent: React.FC<ClinicalInsightsProps> = ({
         </div>
 
         {/* 4. Дифференциальный диагноз */}
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+        <div className="syngo-card border-l-2 border-l-slate-500 p-3 dark:border-l-slate-400">
           <div className="mb-2 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
             <Stethoscope className="h-4 w-4 text-slate-600 dark:text-slate-400" />
             Дифференциальный диагноз (мимики)

@@ -32,6 +32,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
+  Activity,
   BookOpen,
   ChevronDown,
   ChevronUp,
@@ -39,6 +40,8 @@ import {
   Crosshair,
   Eye,
   EyeOff,
+  Maximize2,
+  Minimize2,
   Play,
   Radiation,
   RotateCcw,
@@ -56,8 +59,18 @@ import {
 import {
   CASE_ORDER,
   CORONARY_CASES,
+  resolveCaseForDominance,
 } from '../core/content/coronaryCases';
-import { CaseId, Dominance, LesionType } from '../core/types';
+import { computeStageModifiers } from '../core/ecg/ecgEngine';
+import {
+  CaseId,
+  Dominance,
+  EcgRenderOptions,
+  LeadId,
+  LeadShiftProfile,
+  LesionType,
+  StageModifiers,
+} from '../core/types';
 import type { TrainingAngiographyView } from '../core/scenarios/types';
 import {
   CArmAngles,
@@ -67,6 +80,15 @@ import {
   positionToCArmAngles,
 } from '../utils/cArmMath';
 import { CArmDiagram } from './CArmDiagram';
+import { AngioEcgOverlay } from './AngioEcgOverlay';
+
+export interface HeartEcgContext {
+  leadProfiles: Partial<Record<LeadId, LeadShiftProfile>>;
+  stageMods: StageModifiers;
+  heartRate: number;
+  options: EcgRenderOptions;
+  preferredLead?: LeadId;
+}
 
 interface Heart3DProps {
   activeCaseId: CaseId;
@@ -75,6 +97,7 @@ interface Heart3DProps {
   reperfused: boolean;
   dominance: Dominance;
   isDark?: boolean;
+  ecgContext?: HeartEcgContext;
   exercise?: {
     targets: readonly CaseId[];
     selected?: CaseId;
@@ -338,6 +361,7 @@ interface HeartSceneProps extends Heart3DProps {
   angioSystem: AngioSystem;
   showDistalGhost: boolean;
   bolusNonce: number;
+  manualCineWave: number | null;
   labelMode: LabelMode;
   rentropGrade: RentropGrade;
   showFluoroLandmarks: boolean;
@@ -497,6 +521,7 @@ function HeartSceneContent({
   angioSystem,
   showDistalGhost,
   bolusNonce,
+  manualCineWave,
   labelMode,
   rentropGrade,
   showFluoroLandmarks,
@@ -895,6 +920,14 @@ function HeartSceneContent({
     bolusProgressRef.current = 0;
     bolusAnimatingRef.current = true;
   }, [bolusNonce]);
+
+  // Ручная покадровая перемотка кинопетли
+  useEffect(() => {
+    if (manualCineWave === null || !modelGroup || viewMode !== 'angio') return;
+    bolusAnimatingRef.current = false;
+    bolusProgressRef.current = manualCineWave;
+    applyArteryColors(manualCineWave);
+  }, [manualCineWave, modelGroup, viewMode, applyArteryColors]);
 
   // Пересчёт цветов вне кадра; в useFrame допускается только короткая анимация болюса.
   const hasContrast = !exercise || Boolean(exercise.recordedView);
@@ -1423,6 +1456,21 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   const [angioSystem, setAngioSystem] = useState<AngioSystem>(savedView?.system ?? (exercise ? 'BOTH' : 'LCA'));
   const [showDistalGhost, setShowDistalGhost] = useState(false);
   const [bolusNonce, setBolusNonce] = useState(0);
+  const TOTAL_CINE_FRAMES = 30;
+  const [cineFrame, setCineFrame] = useState(TOTAL_CINE_FRAMES);
+  const [manualCineWave, setManualCineWave] = useState<number | null>(null);
+
+  const handleNextCineFrame = (step: number = 1) => {
+    setCineFrame((curr) => {
+      let next = curr + step;
+      if (next > TOTAL_CINE_FRAMES) next = 1;
+      if (next < 1) next = TOTAL_CINE_FRAMES;
+      const maxWave = rentropGrade > 0 ? 1.95 : 1.15;
+      const wave = next >= TOTAL_CINE_FRAMES ? 2.1 : (next / TOTAL_CINE_FRAMES) * maxWave;
+      setManualCineWave(wave);
+      return next;
+    });
+  };
 
   const [selectedProjectionId, setSelectedProjectionId] = useState<AngioProjectionId>('ap');
   const [targetAngles, setTargetAngles] = useState<CArmAngles>(savedView ?? { laoDeg: 0, cranDeg: 0 });
@@ -1446,6 +1494,88 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   const [isVisible, setIsVisible] = useState(true);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showEcgStrip, setShowEcgStrip] = useState(false);
+
+  // Контекст ЭКГ для мини-полоски
+  const ecgData = useMemo(() => {
+    if (props.ecgContext) return props.ecgContext;
+    const resolved = resolveCaseForDominance(props.activeCaseId, props.dominance);
+    const stageMods = computeStageModifiers(props.timeline, props.reperfused);
+    return {
+      leadProfiles: resolved.leads,
+      stageMods,
+      heartRate: 72,
+      options: { aivr: false, artifacts: false, qrsPattern: resolved.caseData.qrsPattern },
+      preferredLead: undefined,
+    };
+  }, [props.ecgContext, props.activeCaseId, props.dominance, props.timeline, props.reperfused]);
+
+  // Выбор наиболее информативного отведения для данного случая
+  const defaultLead: LeadId = useMemo(() => {
+    if (ecgData.preferredLead) return ecgData.preferredLead;
+    const cid = props.activeCaseId;
+    if (cid === 'rca_prox' || cid === 'rca_dist' || cid === 'pda') return 'III';
+    if (cid === 'nstemi_inf' || cid === 'pericarditis') return 'II';
+    if (cid === 'lcx' || cid === 'nstemi_antlat') return 'V5';
+    if (cid === 'nstemi_tinv' || cid === 'early_repol' || cid === 'takotsubo') return 'V4';
+    if (cid === 'wellens_a' || cid === 'wellens_b' || cid === 'de_winter') return 'V3';
+    if (cid === 'd1') return 'aVL';
+    if (cid === 'lmca') return 'aVR';
+    if (cid === 'normal') return 'II';
+    return 'V2';
+  }, [ecgData.preferredLead, props.activeCaseId]);
+
+  const [activeStripLead, setActiveStripLead] = useState<LeadId>(defaultLead);
+  useEffect(() => {
+    setActiveStripLead(defaultLead);
+  }, [defaultLead]);
+
+  // Управление полноэкранным режимом
+  const toggleFullscreen = useCallback(async () => {
+    const el = rootRef.current;
+    if (!el) return;
+
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      setShowEcgStrip(true);
+      if (!document.fullscreenElement && el.requestFullscreen) {
+        try {
+          await el.requestFullscreen();
+        } catch {
+          // Игнорируем ошибку при ограничениях браузера
+        }
+      }
+    } else {
+      setIsFullscreen(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
+        try {
+          await document.exitFullscreen();
+        } catch {}
+      }
+    }
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && isFullscreen) {
+        setIsFullscreen(false);
+        if (document.fullscreenElement && document.exitFullscreen) {
+          document.exitFullscreen().catch(() => {});
+        }
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isFullscreen]);
 
   // Отключаем постоянный рендер WebGL, когда 3D-окно прокручено за пределы экрана
   useEffect(() => {
@@ -1518,6 +1648,8 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   }, [sceneCaseId, props.dominance, viewMode, isExercise]);
 
   const handleBolus = () => {
+    setManualCineWave(null);
+    setCineFrame(TOTAL_CINE_FRAMES);
     setBolusNonce((n) => n + 1);
     onAcquire?.({ laoDeg: liveAngles.laoDeg, cranDeg: liveAngles.cranDeg, system: angioSystem });
   };
@@ -1580,19 +1712,225 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     setShowCompareTable(visible => !visible);
   }, []);
 
+  const isSidebarLayout = isFullscreen && viewMode === 'angio';
+  const isSyngo = true;
+
+  const syngoToggleBtn = (active: boolean) =>
+    `${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} px-2 py-0.5`;
+
+  const controlsPanel = (
+    <div
+      className={
+        isSidebarLayout
+          ? 'syngo-panel flex w-full shrink-0 flex-col gap-2.5 overflow-y-auto border-t p-3 lg:w-80 lg:border-l lg:border-t-0 xl:w-96'
+          : isSyngo
+            ? 'syngo-panel space-y-2 border-t p-2.5'
+            : 'space-y-2 border-t border-slate-100 bg-slate-50/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/70'
+      }
+    >
+      {isSidebarLayout && showCArmHud && (
+        <div>
+          <span className="syngo-tab">С-дуга (ЭОП)</span>
+          <div className="syngo-card flex justify-center p-2">
+            <CArmDiagram angles={liveAngles} dark compact />
+          </div>
+        </div>
+      )}
+
+      <div>
+        {isSyngo && <span className="syngo-tab">Позиция / Углы</span>}
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] ${
+            isSyngo
+              ? 'syngo-card'
+              : 'rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+          } ${isSidebarLayout ? 'flex-col items-stretch' : ''}`}
+        >
+          <div className={`flex flex-wrap items-center gap-3 ${isSidebarLayout ? 'flex-col items-stretch gap-2' : ''}`}>
+            <label className="flex items-center justify-between gap-1.5">
+              <span className="w-16 font-bold text-slate-700 dark:text-slate-200">RAO / LAO</span>
+              <input
+                type="range"
+                min={-60}
+                max={90}
+                step={1}
+                value={Math.max(-60, Math.min(90, liveAngles.laoDeg))}
+                onChange={(e) => handleSliderChange({ laoDeg: Number(e.target.value) })}
+                className={`h-1.5 cursor-pointer accent-sky-600 dark:accent-sky-400 ${isSidebarLayout ? 'flex-1' : 'w-24'}`}
+              />
+              <span className="w-14 text-right font-mono font-bold text-slate-900 dark:text-white">
+                {formattedLive.horiz.replace(' (задн.)', '')}
+              </span>
+            </label>
+
+            <label className="flex items-center justify-between gap-1.5">
+              <span className="w-16 font-bold text-slate-700 dark:text-slate-200">CAU / CRA</span>
+              <input
+                type="range"
+                min={-45}
+                max={45}
+                step={1}
+                value={Math.max(-45, Math.min(45, liveAngles.cranDeg))}
+                onChange={(e) => handleSliderChange({ cranDeg: Number(e.target.value) })}
+                className={`h-1.5 cursor-pointer accent-rose-600 dark:accent-rose-400 ${isSidebarLayout ? 'flex-1' : 'w-24'}`}
+              />
+              <span className="w-14 text-right font-mono font-bold text-slate-900 dark:text-white">
+                {formattedLive.vert}
+              </span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => selectProjection(PROJECTION_MAP.ap)}
+              className={
+                isSyngo
+                  ? 'syngo-btn flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-bold'
+                  : 'flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              }
+            >
+              <RotateCcw className="h-3 w-3" />
+              AP 0°
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRecenterNonce((n) => n + 1)}
+              title="Вернуть 3D-модель в центр окна (сохранив углы С-дуги)"
+              className={
+                isSyngo
+                  ? 'syngo-btn flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-bold'
+                  : 'flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              }
+            >
+              <Crosshair className="h-3 w-3" />
+              Центр
+            </button>
+
+            {!exercise && (
+              <button
+                type="button"
+                onClick={handleOptimalForCase}
+                title={optimalInfo.reason}
+                className={
+                  isSyngo
+                    ? 'syngo-btn-red px-2 py-0.5 text-[10.5px] font-bold'
+                    : 'rounded-md bg-red-700 px-2 py-0.5 text-[10.5px] font-bold text-white shadow-sm hover:bg-red-800'
+                }
+              >
+                Оптимум для ИСА: {optimalProjTitle}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Группы стандартных проекций (ЛКА и ПКА) */}
+      <div>
+        {isSyngo && <span className="syngo-tab">Проекции КАГ</span>}
+        <div className={`grid grid-cols-1 gap-1.5 ${isSidebarLayout ? '' : 'sm:grid-cols-12'}`}>
+          <div
+            className={`flex flex-wrap items-center gap-1 px-2 py-1.5 ${
+              isSyngo
+                ? 'syngo-card'
+                : 'rounded-lg border border-sky-200/80 bg-sky-50/50 dark:border-sky-900/60 dark:bg-sky-950/30'
+            } ${isSidebarLayout ? '' : 'sm:col-span-8'}`}
+          >
+            <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+              ЛКА:
+            </span>
+            {lcaProjections.map((p) => {
+              const active = nearestProj?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => selectProjection(p)}
+                  title={`${p.fullNameRu}\n${p.cheatSheet}`}
+                  className={
+                    isSyngo
+                      ? `${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} px-2 py-0.5 text-[11px]`
+                      : `rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                          active
+                            ? 'bg-sky-700 text-white shadow-sm'
+                            : 'bg-white text-slate-700 ring-1 ring-sky-200 hover:bg-sky-100/70 dark:bg-slate-900 dark:text-slate-200 dark:ring-sky-800 dark:hover:bg-sky-900/50'
+                        }`
+                  }
+                >
+                  {p.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center gap-1 px-2 py-1.5 ${
+              isSyngo
+                ? 'syngo-card'
+                : 'rounded-lg border border-amber-200/80 bg-amber-50/50 dark:border-amber-900/60 dark:bg-amber-950/30'
+            } ${isSidebarLayout ? '' : 'sm:col-span-4'}`}
+          >
+            <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+              ПКА:
+            </span>
+            {rcaProjections.map((p) => {
+              const active = nearestProj?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => selectProjection(p)}
+                  title={`${p.fullNameRu}\n${p.cheatSheet}`}
+                  className={
+                    isSyngo
+                      ? `${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} px-2 py-0.5 text-[11px]`
+                      : `rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
+                          active
+                            ? 'bg-amber-600 text-white shadow-sm'
+                            : 'bg-white text-slate-700 ring-1 ring-amber-200 hover:bg-amber-100/70 dark:bg-slate-900 dark:text-slate-200 dark:ring-amber-800 dark:hover:bg-amber-900/50'
+                        }`
+                  }
+                >
+                  {p.shortLabel}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {!exercise && (
+        <ProjectionGuide
+          activeProjInfo={activeProjInfo}
+          showGuideCard={showGuideCard}
+          showCompareTable={showCompareTable}
+          onToggleGuide={toggleGuide}
+          onToggleComparison={toggleComparison}
+          onSelectProjection={selectProjection}
+        />
+      )}
+    </div>
+  );
+
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
+    <div
+      ref={rootRef}
+      className={`flex flex-col ${
+        isFullscreen
+          ? 'fixed inset-0 z-50 overflow-hidden bg-slate-950'
+          : 'syngo-panel rounded-md border shadow-sm transition-colors'
+      }`}
+    >
       {/* Шапка 3D-окна */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+      <div className="syngo-panel flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
         {!exercise && <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800">
+          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => handleSwitchMode('anatomy')}
-              className={`rounded-md px-2.5 py-1 font-bold transition ${
-                viewMode === 'anatomy'
-                  ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              className={`px-2.5 py-0.5 font-bold ${
+                viewMode === 'anatomy' ? 'syngo-btn-active' : 'syngo-btn'
               }`}
             >
               Анатомия 3D
@@ -1600,10 +1938,8 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             <button
               type="button"
               onClick={() => handleSwitchMode('angio')}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-bold transition ${
-                viewMode === 'angio'
-                  ? 'bg-slate-900 text-sky-300 shadow-sm dark:bg-slate-950'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              className={`flex items-center gap-1 px-2.5 py-0.5 font-bold ${
+                viewMode === 'angio' ? 'syngo-btn-active' : 'syngo-btn'
               }`}
             >
               <Radiation className="h-3.5 w-3.5" />
@@ -1635,18 +1971,14 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
         <div className="flex flex-wrap items-center gap-1 text-[11px]">
           {viewMode === 'angio' ? (
             <>
-              <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              <div className="syngo-card flex gap-0.5 p-0.5">
                 {(['LCA', 'RCA', 'BOTH'] as AngioSystem[]).map((sys) => (
                   <button
                     key={sys}
                     type="button"
                     onClick={() => setAngioSystem(sys)}
-                    className={`rounded px-1.5 py-0.5 text-[10.5px] font-bold transition ${
-                      angioSystem === sys
-                        ? sys === 'RCA'
-                          ? 'bg-amber-600 text-white'
-                          : 'bg-sky-600 text-white'
-                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    className={`px-1.5 py-0.5 text-[10.5px] font-bold ${
+                      angioSystem === sys ? 'syngo-btn-active' : 'syngo-btn'
                     }`}
                   >
                     {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Обе'}
@@ -1658,20 +1990,16 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 onClick={handleBolus}
                 disabled={!loaded}
                 title="Анимация заполнения контрастом от устья до зоны окклюзии"
-                className="flex items-center gap-1 rounded-md bg-slate-900 px-2 py-1 font-semibold text-white hover:bg-slate-800 dark:bg-sky-700 dark:hover:bg-sky-600"
+                className="syngo-btn-blue flex items-center gap-1 px-2 py-0.5 font-bold"
               >
-                <Play className="h-3 w-3 text-sky-400 dark:text-white" />
+                <Play className="h-3 w-3 text-white" />
                 Болюс
               </button>
               {!exercise && <button
                 type="button"
                 onClick={() => setShowDistalGhost((v) => !v)}
                 title="Показать бледный контур сосуда дистальнее тромба"
-                className={`rounded-md border px-2 py-0.5 font-medium transition ${
-                  showDistalGhost
-                    ? 'border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-200'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                }`}
+                className={syngoToggleBtn(showDistalGhost)}
               >
                 Контур дист.
               </button>}
@@ -1679,11 +2007,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 type="button"
                 onClick={() => setShowFluoroLandmarks((v) => !v)}
                 title="Показать или скрыть позвоночник, грудную клетку, лёгкие и диафрагму"
-                className={`rounded-md border px-2 py-0.5 font-medium transition ${
-                  showFluoroLandmarks
-                    ? 'border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-200'
-                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                }`}
+                className={syngoToggleBtn(showFluoroLandmarks)}
               >
                 Ориентиры
               </button>
@@ -1692,11 +2016,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                   type="button"
                   onClick={cycleRentropGrade}
                   title={`${RENTROP_DESCRIPTIONS[rentropGrade].short}: ${RENTROP_DESCRIPTIONS[rentropGrade].detail}`}
-                  className={`rounded-md border px-2 py-0.5 font-semibold transition ${
-                    rentropGrade > 0
-                      ? 'border-amber-500 bg-amber-100 text-amber-900 shadow-sm dark:border-amber-600 dark:bg-amber-950/70 dark:text-amber-200'
-                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
+                  className={syngoToggleBtn(rentropGrade > 0)}
                 >
                   {RENTROP_DESCRIPTIONS[rentropGrade].short}
                 </button>
@@ -1714,13 +2034,17 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                   ? 'Подписи артерий выключены — нажмите, чтобы показать все подписи'
                   : 'Показаны все подписи артерий — нажмите, чтобы оставить только активную'
             }
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
-              labelMode === 'all'
-                ? 'border-red-600 bg-red-600 text-white shadow-sm'
-                : labelMode === 'active'
-                  ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100/70 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300 dark:hover:bg-red-900/50'
-                  : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
-            }`}
+            className={
+              isSyngo
+                ? `flex items-center gap-1 ${syngoToggleBtn(labelMode !== 'off')}`
+                : `flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
+                    labelMode === 'all'
+                      ? 'border-red-600 bg-red-600 text-white shadow-sm'
+                      : labelMode === 'active'
+                        ? 'border-red-300 bg-red-50 text-red-700 hover:bg-red-100/70 dark:border-red-800 dark:bg-red-950/60 dark:text-red-300 dark:hover:bg-red-900/50'
+                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                  }`
+            }
           >
             {labelMode === 'off' ? (
               <EyeOff className="h-3 w-3" />
@@ -1738,14 +2062,54 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             type="button"
             onClick={() => setShowCArmHud((v) => !v)}
             title="Показать / скрыть схему положения С-дуги"
-            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
-              showCArmHud
-                ? 'border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-200'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-            }`}
+            className={
+              isSyngo
+                ? `flex items-center gap-1 ${syngoToggleBtn(showCArmHud)}`
+                : `flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
+                    showCArmHud
+                      ? 'border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`
+            }
           >
             <Compass className="h-3 w-3" />
             С-дуга
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowEcgStrip((v) => !v)}
+            title={showEcgStrip ? 'Скрыть мини-ЭКГ внизу экрана' : 'Показать мини-ЭКГ внизу экрана'}
+            className={
+              isSyngo
+                ? `flex items-center gap-1 ${syngoToggleBtn(showEcgStrip)}`
+                : `flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
+                    showEcgStrip
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-800 dark:border-emerald-500/70 dark:bg-emerald-950/60 dark:text-emerald-200'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`
+            }
+          >
+            <Activity className="h-3 w-3" />
+            ЭКГ
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? 'Свернуть (Esc)' : 'Во весь экран'}
+            className={
+              isSyngo
+                ? `flex items-center gap-1 px-2 py-0.5 font-bold ${isFullscreen ? 'syngo-btn-blue' : 'syngo-btn'}`
+                : `flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium transition ${
+                    isFullscreen
+                      ? 'border-sky-500 bg-sky-600 text-white shadow-sm hover:bg-sky-500'
+                      : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`
+            }
+          >
+            {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+            {isFullscreen ? 'Свернуть' : 'Полный экран'}
           </button>
         </div>
       </div>
@@ -1761,254 +2125,242 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
       {!exercise && <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{pointOverride
         ? 'КАГ показывает выбранную точку стеноза. ЭКГ и схема AHA относятся к исходному сценарию.'
         : '3D показывает поражённые сосуды; зоны миокарда — на схеме AHA.'}{props.dominance === 'left' ? ' Левый тип показан условно: форма сосудов фиксирована.' : ''}</p>}
-      {/* 3D Canvas + Флюороскопический HUD */}
-      <div
-        ref={canvasContainerRef}
-        onContextMenu={(e) => e.preventDefault()}
-        className={`relative h-[360px] flex-none overflow-hidden sm:h-[460px] ${
-          viewMode === 'angio'
-            ? 'fluoro-viewport bg-[#cecece]'
-            : 'bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900'
-        }`}
-      >
-        {!loaded && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-100/90 dark:bg-slate-950/90">
-            <div className="h-7 w-7 animate-spin rounded-full border-2 border-red-700 border-t-transparent" />
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
-              Загрузка 3D-модели сердца...
-            </span>
-          </div>
-        )}
-
-        {viewMode === 'angio' && (
-          <div
-            aria-hidden="true"
-            className="fluoro-detector pointer-events-none absolute inset-0 z-[1] overflow-hidden"
-            data-live={isVisible && !savedView}
-          />
-        )}
-
-        {/* HUD слева сверху: живые углы С-дуги (без backdrop-blur для быстрого композитинга) */}
-        <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex flex-col gap-1">
-          <div
-            className={`rounded-lg border px-2.5 py-1.5 ${
-              viewMode === 'angio'
-                ? 'border-slate-600/80 bg-slate-900/95 text-slate-100 shadow-lg'
-                : 'border-slate-200 bg-white/95 text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100'
-            }`}
-          >
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider opacity-70">
-              <Crosshair className="h-3 w-3 text-sky-500" />
-              Положение С-дуги
-            </div>
-            <div
-              className={`font-mono text-sm font-extrabold tracking-tight ${
-                viewMode === 'angio' ? 'text-sky-300' : 'text-slate-900 dark:text-slate-100'
-              }`}
-            >
-              {formattedLive.full}
-            </div>
-            <div className="text-[10.5px] font-semibold">
-              {nearestProj ? (
-                <span className={viewMode === 'angio' ? 'text-emerald-300' : 'text-red-700 dark:text-red-400'}>
-                  ≈ {nearestProj.title}
-                </span>
-              ) : (
-                <span className="opacity-70">Произвольный угол</span>
-              )}
-            </div>
-            {viewMode === 'angio' &&
-              rentropGrade > 0 &&
-              activeLesionType === 'occlusion' &&
-              !props.reperfused && (
-                <div className="mt-0.5 text-[10px] font-semibold text-amber-300">
-                  Коллатерали: Rentrop {rentropGrade} (донор:{' '}
-                  {donorSystem === 'RCA' ? 'ПКА' : 'ЛКА'})
-                </div>
-              )}
-          </div>
-        </div>
-
-        {/* HUD справа сверху: двухосевая схема С-дуги */}
-        {showCArmHud && (
-          <div className="pointer-events-none absolute right-2.5 top-2.5 z-20 hidden sm:block">
-            <CArmDiagram
-              angles={liveAngles}
-              dark={viewMode === 'angio' || Boolean(props.isDark)}
-              compact
-            />
-          </div>
-        )}
-
-        <HeartCanvasViewport
-          isVisible={isVisible}
-          activeCaseId={sceneCaseId}
-          lesionType={activeLesionType}
-          exercise={exercise}
-          onSelectCase={canPlaceStenosis ? chooseStenosisPoint : props.onSelectCase}
-          timeline={props.timeline}
-          reperfused={props.reperfused}
-          dominance={props.dominance}
-          viewMode={viewMode}
-          angioSystem={angioSystem}
-          showDistalGhost={showDistalGhost}
-          bolusNonce={bolusNonce}
-          labelMode={labelMode}
-          rentropGrade={rentropGrade}
-          showFluoroLandmarks={showFluoroLandmarks}
-          onLoaded={handleLoaded}
-          targetAngles={targetAngles}
-          commandNonce={commandNonce}
-          recenterNonce={recenterNonce}
-          instantMove={instantMove}
-          onAnglesLiveChange={handleAnglesLiveChange}
-        />
-
+      {/* Рабочая область: 3D-окно / квадратный детектор 1:1 + панель управления (снизу или справа в полном экране КАГ) */}
+      <div className={isSidebarLayout ? 'flex min-h-0 flex-1 flex-col lg:flex-row' : isFullscreen ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col'}>
+        {/* Внешнее поле ангиографа / анатомического окна */}
         <div
-          className={`pointer-events-none absolute bottom-2 left-2 z-20 rounded-md px-2 py-0.5 text-[10px] ${
+          className={`relative flex items-center justify-center overflow-hidden ${
+            isFullscreen ? 'min-h-0 flex-1' : 'h-[360px] flex-none sm:h-[460px]'
+          } ${
             viewMode === 'angio'
-              ? 'bg-slate-900/90 text-slate-200'
-              : 'bg-white/94 text-slate-600 shadow-sm dark:bg-slate-900/90 dark:text-slate-300'
+              ? 'bg-[#090b0f] p-0 sm:p-2'
+              : 'bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900'
           }`}
         >
-          <span className="hidden sm:inline">
-            ЛКМ — вращать · ПКМ — перемещать · Колесо — зум{exercise ? '' : canPlaceStenosis ? ' · Клик по точке — стеноз' : ' · Клик по точке — поражение'}
-          </span>
-          <span className="sm:hidden">
-            1 палец — вращать · 2 пальца — зум/сдвиг{exercise ? '' : ' · Тап по точке — поражение'}
-          </span>
-        </div>
-      </div>
+          {/* Контейнер рамки ангиографа Siemens AXIOM-Artis */}
+          <div
+            className={
+              viewMode === 'angio'
+                ? 'relative flex h-full max-h-full max-w-full items-stretch justify-center rounded-[2px] border border-[#2b303a] bg-[#0c0e14] p-[1.5px] shadow-[0_0_48px_rgba(0,0,0,0.95)] ring-1 ring-black'
+                : 'relative h-full w-full'
+            }
+          >
+            {/* 3D Canvas + Флюороскопический детектор 1:1 в рамке */}
+            <div
+              ref={canvasContainerRef}
+              onContextMenu={(e) => e.preventDefault()}
+              className={`relative overflow-hidden ${
+                viewMode === 'angio'
+                  ? 'fluoro-viewport aspect-square h-full max-h-full max-w-full bg-[#cecece] shadow-[inset_0_0_16px_rgba(0,0,0,0.45)]'
+                  : 'h-full w-full'
+              }`}
+            >
+              {!loaded && (
+                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-slate-100/90 dark:bg-slate-950/90">
+                  <div className="h-7 w-7 animate-spin rounded-full border-2 border-red-700 border-t-transparent" />
+                  <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    Загрузка 3D-модели сердца...
+                  </span>
+                </div>
+              )}
 
-      {/* Нижняя панель управления С-дугой, проекциями и справочником */}
-      <div className="space-y-2 border-t border-slate-100 bg-slate-50/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/70">
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-1.5">
-              <span className="w-16 font-bold text-slate-600 dark:text-slate-300">RAO / LAO</span>
-              <input
-                type="range"
-                min={-60}
-                max={90}
-                step={1}
-                value={Math.max(-60, Math.min(90, liveAngles.laoDeg))}
-                onChange={(e) => handleSliderChange({ laoDeg: Number(e.target.value) })}
-                className="h-1.5 w-24 cursor-pointer accent-sky-600"
+              {/* Синий пунктирный контур вдоль правого и нижнего края (как на Siemens Artis) */}
+              {viewMode === 'angio' && (
+                <>
+                  <div
+                    className="pointer-events-none absolute right-0 top-0 bottom-0 z-20 w-[2px]"
+                    style={{
+                      background:
+                        'repeating-linear-gradient(to bottom, #1d4ed8 0px, #1d4ed8 2px, #030712 2px, #030712 5px)',
+                      boxShadow: '0 0 3px rgba(37, 99, 235, 0.75)',
+                    }}
+                  />
+                  <div
+                    className="pointer-events-none absolute left-0 right-0 bottom-0 z-20 h-[2px]"
+                    style={{
+                      background:
+                        'repeating-linear-gradient(to right, #1d4ed8 0px, #1d4ed8 2px, #030712 2px, #030712 5px)',
+                      boxShadow: '0 0 3px rgba(37, 99, 235, 0.75)',
+                    }}
+                  />
+                </>
+              )}
+
+              {viewMode === 'angio' && (
+                <div
+                  aria-hidden="true"
+                  className="fluoro-detector pointer-events-none absolute inset-0 z-[1] overflow-hidden"
+                  data-live={isVisible && !savedView}
+                />
+              )}
+
+              {/* HUD внутри детектора: в КАГ — чистый OSD Siemens AXIOM-Artis, в анатомии — компактная карточка */}
+              {viewMode === 'angio' ? (
+                <>
+                  <div className="pointer-events-none absolute left-2.5 top-2 z-20 font-mono text-[10.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:text-[11px]">
+                    <div className="font-bold tracking-wide">
+                      {exercise ? 'КАГ · Учебный случай' : CORONARY_CASES[props.activeCaseId].shortTitle}
+                    </div>
+                    <div className="text-slate-100/90">
+                      1 - {cineFrame}/{TOTAL_CINE_FRAMES} · {(cineFrame / 15).toFixed(2)}s · 15 f/s
+                    </div>
+                  </div>
+
+                  <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 font-mono text-xs font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+                    H
+                  </div>
+
+                  <div className="pointer-events-none absolute right-2.5 top-2 z-20 text-right font-mono text-[10.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:text-[11px]">
+                    <div className="font-semibold">НЕ-СИМЕНС А2</div>
+                    <div className="text-slate-100/90">HFS</div>
+                  </div>
+
+                  <div
+                    className={`pointer-events-none absolute right-2.5 z-20 text-right font-mono text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] leading-[1.2] ${
+                      showEcgStrip ? 'bottom-[94px]' : 'bottom-[2px]'
+                    }`}
+                  >
+                    <div className="mb-1 text-xs font-extrabold tracking-tight text-white sm:text-sm">
+                      {formattedLive.full}
+                    </div>
+                    {rentropGrade > 0 && activeLesionType === 'occlusion' && !props.reperfused && (
+                      <div className="mb-0.5 text-[10px] font-semibold text-amber-200">
+                        Rentrop {rentropGrade} (донор: {donorSystem === 'RCA' ? 'ПКА' : 'ЛКА'})
+                      </div>
+                    )}
+                    <div className="text-[11px] font-semibold sm:text-xs">1024 X 1024</div>
+                    <div className="text-[9.5px] text-slate-200/90 font-medium">EE 0%</div>
+                    <div className="text-[9.5px] text-slate-200/90 font-medium">AB 0%</div>
+                    <div className="h-1.5" />
+                    <div className="text-[9.5px] text-slate-200/90 font-medium">FLEX</div>
+                    <div className="text-[9.5px] text-slate-200/90 font-medium">WC&nbsp;&nbsp;&nbsp;&nbsp;50 [W 3706]</div>
+                    <div className="text-[9.5px] text-slate-200/90 font-medium">WB&nbsp;&nbsp;3100 [C 1687]</div>
+                  </div>
+                </>
+              ) : (
+                <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex flex-col gap-1">
+                  <div className="rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
+                    <div className="font-mono text-sm font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+                      {formattedLive.full}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <HeartCanvasViewport
+                isVisible={isVisible}
+                activeCaseId={sceneCaseId}
+                lesionType={activeLesionType}
+                exercise={exercise}
+                onSelectCase={canPlaceStenosis ? chooseStenosisPoint : props.onSelectCase}
+                timeline={props.timeline}
+                reperfused={props.reperfused}
+                dominance={props.dominance}
+                viewMode={viewMode}
+                angioSystem={angioSystem}
+                showDistalGhost={showDistalGhost}
+                bolusNonce={bolusNonce}
+                manualCineWave={manualCineWave}
+                labelMode={labelMode}
+                rentropGrade={rentropGrade}
+                showFluoroLandmarks={showFluoroLandmarks}
+                onLoaded={handleLoaded}
+                targetAngles={targetAngles}
+                commandNonce={commandNonce}
+                recenterNonce={recenterNonce}
+                instantMove={instantMove}
+                onAnglesLiveChange={handleAnglesLiveChange}
               />
-              <span className="w-14 font-mono font-bold text-slate-800 dark:text-slate-200">
-                {formattedLive.horiz.replace(' (задн.)', '')}
-              </span>
-            </label>
 
-            <label className="flex items-center gap-1.5">
-              <span className="w-16 font-bold text-slate-600 dark:text-slate-300">CAU / CRA</span>
-              <input
-                type="range"
-                min={-45}
-                max={45}
-                step={1}
-                value={Math.max(-45, Math.min(45, liveAngles.cranDeg))}
-                onChange={(e) => handleSliderChange({ cranDeg: Number(e.target.value) })}
-                className="h-1.5 w-24 cursor-pointer accent-red-700"
-              />
-              <span className="w-14 font-mono font-bold text-slate-800 dark:text-slate-200">
-                {formattedLive.vert}
-              </span>
-            </label>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => selectProjection(PROJECTION_MAP.ap)}
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <RotateCcw className="h-3 w-3" />
-              AP 0°
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setRecenterNonce((n) => n + 1)}
-              title="Вернуть 3D-модель в центр окна (сохранив углы С-дуги)"
-              className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <Crosshair className="h-3 w-3" />
-              Центр
-            </button>
-
-            {!exercise && <button
-              type="button"
-              onClick={handleOptimalForCase}
-              title={optimalInfo.reason}
-              className="rounded-md bg-red-700 px-2 py-0.5 text-[10.5px] font-bold text-white shadow-sm hover:bg-red-800"
-            >
-              Оптимум для ИСА: {optimalProjTitle}
-            </button>}
-          </div>
-        </div>
-
-        {/* Группы стандартных проекций (ЛКА и ПКА) */}
-        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-12">
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-sky-200/80 bg-sky-50/50 px-2 py-1.5 sm:col-span-8 dark:border-sky-900/60 dark:bg-sky-950/30">
-            <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800 dark:text-sky-300">
-              ЛКА:
-            </span>
-            {lcaProjections.map((p) => {
-              const active = nearestProj?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => selectProjection(p)}
-                  title={`${p.fullNameRu}\n${p.cheatSheet}`}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                    active
-                      ? 'bg-sky-700 text-white shadow-sm'
-                      : 'bg-white text-slate-700 ring-1 ring-sky-200 hover:bg-sky-100/70 dark:bg-slate-900 dark:text-slate-200 dark:ring-sky-800 dark:hover:bg-sky-900/50'
+              {!showEcgStrip && (
+                <div
+                  className={`pointer-events-none absolute bottom-1.5 left-2 z-20 max-w-[50%] rounded-md px-1.5 py-0.5 text-[9.5px] ${
+                    viewMode === 'angio'
+                      ? 'text-white/70 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]'
+                      : 'bg-white/94 text-slate-600 shadow-sm dark:bg-slate-900/90 dark:text-slate-300'
                   }`}
                 >
-                  {p.shortLabel}
+                  <span className="hidden sm:inline">
+                    ЛКМ — вращать · ПКМ — перемещать · Колесо — зум
+                  </span>
+                  <span className="sm:hidden">
+                    1 палец — вращать · 2 пальца — зум
+                  </span>
+                </div>
+              )}
+
+              {showEcgStrip && (
+                <AngioEcgOverlay
+                  viewMode={viewMode}
+                  leadProfiles={ecgData.leadProfiles}
+                  stageMods={ecgData.stageMods}
+                  heartRate={ecgData.heartRate}
+                  options={ecgData.options}
+                  activeLead={activeStripLead}
+                  onChangeLead={setActiveStripLead}
+                  onClose={() => setShowEcgStrip(false)}
+                />
+              )}
+            </div>
+
+            {/* Правая полоса рамки с двумя кнопками Artis в нижнем углу: покадровая перемотка [▼] и запуск серии [⮛] */}
+            {viewMode === 'angio' && (
+              <div
+                className="flex w-[16px] flex-none flex-col justify-end border-l border-black/80 bg-[#0f1218] select-none"
+                onWheel={(e) => {
+                  e.preventDefault();
+                  handleNextCineFrame(e.deltaY < 0 ? -1 : 1);
+                }}
+              >
+                {/* Кнопка [▼] — следующий кадр (+1) */}
+                <button
+                  type="button"
+                  title="Следующий кадр (+1) · Колёсико / ПКМ: назад (-1)"
+                  onClick={() => handleNextCineFrame(1)}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    handleNextCineFrame(-1);
+                  }}
+                  className="flex h-[14px] w-full items-center justify-center border-t border-l border-white/90 border-b border-r border-[#3a4050] bg-[#cbd2df] active:border-t-[#3a4050] active:border-l-[#3a4050] active:border-b-white active:border-r-white active:bg-[#b0b8c8]"
+                >
+                  <svg viewBox="0 0 16 16" className="h-[9px] w-[9px]">
+                    <polygon points="3.5,4 12.5,4 8,11" fill="#000000" />
+                  </svg>
                 </button>
-              );
-            })}
+                {/* Кнопка [⮛] — запуск кинопрогона (Run) */}
+                <button
+                  type="button"
+                  title="Воспроизведение серии (Run) / Перезапуск болюса"
+                  onClick={handleBolus}
+                  className="flex h-[14px] w-full items-center justify-center border-t border-l border-white/90 border-b border-r border-[#3a4050] bg-[#cbd2df] active:border-t-[#3a4050] active:border-l-[#3a4050] active:border-b-white active:border-r-white active:bg-[#b0b8c8]"
+                >
+                  <svg viewBox="0 0 16 16" className="h-[9px] w-[9px]">
+                    <polygon points="3,2 13,2 8,8" fill="#000000" />
+                    <rect x="2.5" y="11" width="11" height="2" fill="#000000" />
+                  </svg>
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-amber-200/80 bg-amber-50/50 px-2 py-1.5 sm:col-span-4 dark:border-amber-900/60 dark:bg-amber-950/30">
-            <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
-              ПКА:
-            </span>
-            {rcaProjections.map((p) => {
-              const active = nearestProj?.id === p.id;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => selectProjection(p)}
-                  title={`${p.fullNameRu}\n${p.cheatSheet}`}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition ${
-                    active
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : 'bg-white text-slate-700 ring-1 ring-amber-200 hover:bg-amber-100/70 dark:bg-slate-900 dark:text-slate-200 dark:ring-amber-800 dark:hover:bg-amber-900/50'
-                  }`}
-                >
-                  {p.shortLabel}
-                </button>
-              );
-            })}
-          </div>
+          {/* Двухосевая схема С-дуги вне боковой панели */}
+          {showCArmHud && !isSidebarLayout && (
+            <div
+              className={`pointer-events-none absolute z-20 hidden sm:block ${
+                viewMode === 'angio' ? 'right-2.5 top-11' : 'right-2.5 top-2.5'
+              }`}
+            >
+              <CArmDiagram
+                angles={liveAngles}
+                dark={viewMode === 'angio' || Boolean(props.isDark)}
+                compact
+              />
+            </div>
+          )}
         </div>
 
-        {!exercise && (
-          <ProjectionGuide
-            activeProjInfo={activeProjInfo}
-            showGuideCard={showGuideCard}
-            showCompareTable={showCompareTable}
-            onToggleGuide={toggleGuide}
-            onToggleComparison={toggleComparison}
-            onSelectProjection={selectProjection}
-          />
-        )}
+        {/* Нижняя или боковая панель управления С-дугой, проекциями и справочником */}
+        {controlsPanel}
       </div>
     </div>
   );

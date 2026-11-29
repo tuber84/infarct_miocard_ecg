@@ -15,6 +15,7 @@ import {
   LeadShiftProfile,
   StageModifiers,
 } from '../core/types';
+import { drawPaperWear } from './ecgPaperTexture';
 
 export const GRID_3X4: LeadId[][] = [
   ['I', 'aVR', 'V1', 'V4'],
@@ -85,7 +86,7 @@ export function drawEcgPaperGrid(
     GridDrawParams, 'canvasWidth' | 'canvasHeight' | 'pxPerMm' | 'totalPaperMmX' | 'totalPaperMmY'
   >
 ) {
-  gctx.fillStyle = '#fff9f9';
+  gctx.fillStyle = '#fffaf6';
   gctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
   for (const step of [1, 5]) {
@@ -424,6 +425,88 @@ export function drawEcgWaveforms(ctx: CanvasRenderingContext2D, p: WaveDrawParam
       drawLeadSegment(lid, xMm, segW, extraBaseMm, (idx * segW) / speedMmSec);
     });
   }
+
+  // 3. Служебная техническая информация и секундная шкала времени аппарата ЭКГ
+  const contentBottomMm = 12 + rowsCount * rowHeightMm + (showExtraRow ? 32 : 0);
+  const timeTrackYMm = contentBottomMm + 3.5;
+  const timeTrackY = timeTrackYMm * pxPerMm;
+
+  ctx.save();
+  // А. Временная дорожка с секундными засечками и шагом 0.2 с (5 мм)
+  ctx.strokeStyle = '#334155';
+  ctx.fillStyle = '#334155';
+  ctx.lineWidth = Math.max(0.8, pxPerMm * 0.18);
+
+  const secStepMm = speedMmSec;
+  const timeTrackEndMm = signalStartMm + activeWidthMm - 4;
+  ctx.setLineDash([2 * scaleRatio, 2 * scaleRatio]);
+  ctx.beginPath();
+  ctx.moveTo(signalStartMm * pxPerMm, timeTrackY);
+  ctx.lineTo(timeTrackEndMm * pxPerMm, timeTrackY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (let xMm = signalStartMm; xMm <= timeTrackEndMm; xMm += 5) {
+    const relX = xMm - signalStartMm;
+    const isFullSec = Math.abs(relX % secStepMm) < 0.1 || Math.abs((relX % secStepMm) - secStepMm) < 0.1;
+    const tickHMm = isFullSec ? 3.0 : 1.2;
+    const x = xMm * pxPerMm;
+    ctx.beginPath();
+    ctx.moveTo(x, timeTrackY);
+    ctx.lineTo(x, timeTrackY - tickHMm * pxPerMm);
+    ctx.stroke();
+  }
+
+  // Метка "1s" перед началом дорожки
+  ctx.font = `${Math.round(8 * Math.max(0.8, scaleRatio))}px 'Courier New', monospace`;
+  ctx.textAlign = 'right';
+  ctx.fillText('1s', (signalStartMm - 1.5) * pxPerMm, timeTrackY);
+
+  // Б. Две строки технических служебных параметров термопринтера ЭКГ
+  const m = getEcgMeasurements(
+    heartRate,
+    options.aivr,
+    options.qrsPattern,
+    options.rhythmDisorder
+  );
+  const prText = options.aivr
+    ? '— (РИА)'
+    : options.rhythmDisorder === 'wenckebach'
+      ? '162→268ms'
+      : options.rhythmDisorder === 'av_block_1'
+        ? '248ms'
+        : `${m.prMs}ms`;
+
+  const monoFont = `600 ${Math.round(8.5 * Math.max(0.85, scaleRatio))}px 'Courier New', ui-monospace, monospace`;
+  ctx.font = monoFont;
+  ctx.fillStyle = '#1e293b';
+
+  const line1Y = (contentBottomMm + 8.2) * pxPerMm;
+  const line2Y = (contentBottomMm + 12.8) * pxPerMm;
+  const rightAlignX = (signalStartMm + activeWidthMm - 4) * pxPerMm;
+
+  // Строка 1: Вольтаж и скорость | Режим | ЧСС и интервал PR
+  ctx.textAlign = 'left';
+  ctx.fillText(`${gainMmMv}mm/mV   ${speedMmSec}mm/s`, signalStartMm * pxPerMm, line1Y);
+
+  ctx.textAlign = 'center';
+  ctx.fillText('Continuous', (signalStartMm + activeWidthMm * 0.42) * pxPerMm, line1Y);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`HR: ${m.hr} bpm    PR: ${prText}`, rightAlignX, line1Y);
+
+  // Строка 2: Фильтры | Тестовый режим / форма сигнала | QRS и QT/QTc
+  const filterStr = options.artifacts ? 'OFF (Raw signal)' : 'DF (0.05-150Hz  50Hz)';
+  ctx.textAlign = 'left';
+  ctx.fillText(`Filter : ${filterStr}`, signalStartMm * pxPerMm, line2Y);
+
+  ctx.textAlign = 'center';
+  ctx.fillText('Simulated ECG', (signalStartMm + activeWidthMm * 0.42) * pxPerMm, line2Y);
+
+  ctx.textAlign = 'right';
+  ctx.fillText(`QRS: ${m.qrsMs}ms    QT/QTc: ${m.qtMs}/${m.qtcMs}ms`, rightAlignX, line2Y);
+
+  ctx.restore();
 }
 
 export function exportEcgToPng(params: {
@@ -442,6 +525,7 @@ export function exportEcgToPng(params: {
   options: EcgRenderOptions;
   snapshot?: EcgSnapshot | null;
   exportMeta?: EcgExportMeta;
+  paperTexture?: boolean;
 }) {
   const pxPerMm = 10;
   const scaleRatio = pxPerMm / 4.2;
@@ -532,6 +616,9 @@ export function exportEcgToPng(params: {
     options: params.options,
     snapshot: params.mode === 'annotated' ? params.snapshot : null,
   });
+  if (params.paperTexture) {
+    drawPaperWear(ctx, { canvasWidth: paperW, canvasHeight: paperH, pxPerMm });
+  }
   ctx.restore();
 
   // Подвал

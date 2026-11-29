@@ -25,6 +25,7 @@ const {
   STAGE_PRESETS,
 } = require('../src/core/ecg/ecgEngine.ts');
 const { CORONARY_CASES, resolveCaseForDominance, STANDARD_LEADS, EXTRA_LEADS } = require('../src/core/content/coronaryCases.ts');
+const { sampleArtifactMv } = require('../src/core/ecg/artifacts.ts');
 const options = { aivr: false, artifacts: false };
 const rates = [40, 45, 54, 72, 95, 135, 150];
 const close = (a, b, tolerance, context) => assert.ok(Math.abs(a - b) <= tolerance, `${context}: ${a} ≠ ${b}`);
@@ -252,4 +253,52 @@ test('Нарушения проводимости и ритма (АВ-блок I
 
   const d1Vec = computeFrontalVectors(CORONARY_CASES.d1.leads, stage, 78, options);
   assert.ok(d1Vec.stAxisDeg !== null && d1Vec.stAxisDeg < -10 && d1Vec.stAxisDeg > -80, `Вектор ST при D1 должен смотреть влево-вверх (-10..-80°), получено ${d1Vec.stAxisDeg}`);
+});
+
+test('Электродная модель артефактов: детерминизм, законы Эйнтховена/Гольдбергера, амплитуда и непрерывность', () => {
+  // 1. Детерминизм
+  assert.equal(sampleArtifactMv('V2', 3.217), sampleArtifactMv('V2', 3.217));
+
+  // 2. Эйнтховен и сумма усиленных отведений Гольдбергера
+  for (let k = 0; k < 200; k++) {
+    const t = k * 0.3;
+    const i = sampleArtifactMv('I', t);
+    const ii = sampleArtifactMv('II', t);
+    const iii = sampleArtifactMv('III', t);
+    const avr = sampleArtifactMv('aVR', t);
+    const avl = sampleArtifactMv('aVL', t);
+    const avf = sampleArtifactMv('aVF', t);
+    close(i + iii, ii, 1e-9, `Эйнтховен t=${t}`);
+    close(avr + avl + avf, 0, 1e-9, `Гольдбергер t=${t}`);
+  }
+
+  // 3. Ограничение амплитуды (< 0.7 мВ) и отсутствие NaN по всем 17 отведениям за 60 с (шаг 1 мс)
+  const allLeads = [...STANDARD_LEADS, ...EXTRA_LEADS];
+  for (const lead of allLeads) {
+    let maxAbs = 0;
+    for (let ms = 0; ms < 60000; ms++) {
+      const v = sampleArtifactMv(lead, ms / 1000);
+      assert.ok(Number.isFinite(v), `${lead} t=${ms}мс: получено нечисловое значение`);
+      const absV = Math.abs(v);
+      if (absV > maxAbs) maxAbs = absV;
+    }
+    assert.ok(maxAbs < 0.7, `${lead}: максимальный артефакт ${maxAbs} >= 0.7 мВ`);
+  }
+
+  // 4. При artifacts:false generateLeadSignal совпадает с sampleEcgAtTimeMv
+  const stage = computeStageModifiers(0.35, false);
+  const profile = CORONARY_CASES.lad_prox.leads.V2;
+  const cleanOpts = { aivr: false, artifacts: false };
+  const cleanSig = generateLeadSignal('V2', profile, stage, 2, 1000, 72, cleanOpts);
+  const rr = 60 / 72;
+  for (const idx of [0, 150, 320, 845, 1499, 1999]) {
+    const expected = sampleEcgAtTimeMv(idx / 1000, rr, 'V2', profile, stage, cleanOpts);
+    assert.equal(cleanSig[idx], Math.fround(expected), `Отсчёт ${idx} без артефактов изменился`);
+  }
+
+  // 5. Непрерывность при сдвиге времени timeOffsetSec
+  const artOpts = { aivr: false, artifacts: true };
+  const sigOffset = generateLeadSignal('II', undefined, stage, 1, 1000, 72, artOpts, 2);
+  const sigFull = generateLeadSignal('II', undefined, stage, 3, 1000, 72, artOpts, 0);
+  close(sigOffset[0], sigFull[2000], 1e-6, 'Стык timeOffsetSec=2 с непрерывной записью');
 });

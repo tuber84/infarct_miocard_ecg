@@ -44,10 +44,10 @@ export default function EcgStComparison({
   };
 
   return (
-    <section aria-label="Сравнение ЭКГ «Было / Стало»" className="border-b border-sky-200 bg-sky-50/70 px-3 py-2 text-xs dark:border-sky-900/60 dark:bg-sky-950/40">
+    <section aria-label="Сравнение ЭКГ «Было / Стало»" className="syngo-card border-b border-t-0 border-x-0 border-b-slate-300/70 px-3 py-2 text-xs dark:border-b-slate-700/70">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="font-semibold text-sky-900 dark:text-sky-200">
+          <p className="font-bold text-slate-900 dark:text-slate-100">
             {sameScenario ? 'Было / Стало' : 'Сравнение двух сценариев'}
           </p>
           <p className="text-slate-600 dark:text-slate-300">Было · {before.label}</p>
@@ -58,7 +58,7 @@ export default function EcgStComparison({
             <select
               value={lead}
               onChange={(event) => onChangeLead(event.target.value as LeadId)}
-              className="rounded border border-sky-300 bg-white px-2 py-1 dark:border-sky-700 dark:bg-slate-800"
+              className="syngo-select px-2 py-1 text-xs font-semibold"
             >
               <optgroup label="Стандартные">
                 {STANDARD_LEADS.map(id => <option key={id}>{id}</option>)}
@@ -71,7 +71,7 @@ export default function EcgStComparison({
           <button
             type="button"
             onClick={onReset}
-            className="flex items-center gap-1 rounded border border-sky-300 bg-white px-2 py-1 font-semibold text-sky-800 hover:bg-sky-100 dark:border-sky-700 dark:bg-slate-800 dark:text-sky-200 dark:hover:bg-slate-700"
+            className="syngo-btn flex items-center gap-1 px-2 py-1 text-xs font-bold"
           >
             <RotateCcw className="h-3 w-3" />
             Сбросить «Было»

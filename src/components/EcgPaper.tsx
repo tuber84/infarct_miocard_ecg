@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Download, GitCompare, Printer, Ruler, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, GitCompare, Printer, Ruler, ScrollText, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
 import { getEcgMeasurements } from '../core/ecg/ecgEngine';
 import { CaseId, ExtraLeadId, LeadId, StandardLeadId } from '../core/types';
 import {
@@ -13,6 +13,7 @@ import {
   GRID_3X4,
   GRID_6X2,
 } from '../utils/ecgPaperRender';
+import { drawPaperWear } from '../utils/ecgPaperTexture';
 import EcgStComparison from './EcgStComparison';
 
 interface EcgPaperProps extends EcgRecording {
@@ -62,11 +63,13 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   const paperViewportRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const textureCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [layout, setLayout] = useState<'3x4' | '6x2'>('3x4');
   const [speedMmSec, setSpeedMmSec] = useState<25 | 50>(25);
   const [gainMmMv, setGainMmMv] = useState<10 | 5>(10);
   const [zoom, setZoom] = useState<number>(1);
+  const [paperTexture, setPaperTexture] = useState(true);
   const [caliperEnabled, setCaliperEnabled] = useState(false);
   const [caliper, setCaliper] = useState<CaliperBox | null>(null);
   const [snapshot, setSnapshot] = useState<EcgSnapshot | null>(null);
@@ -102,7 +105,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   const rowsCount = layout === '3x4' ? 4 : 6;
   const rowHeightMm = layout === '3x4' ? 32 : 28;
   const extraHeightMm = showExtraRow ? 32 : 0;
-  const totalPaperMmY = 12 + rowsCount * rowHeightMm + extraHeightMm + 10;
+  const totalPaperMmY = 12 + rowsCount * rowHeightMm + extraHeightMm + 16;
 
   const basePxPerMm =
     viewportWidth > 0
@@ -289,6 +292,29 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
     rowHeightMm,
   ]);
 
+  // 1b. Кэшированная текстура термобумаги (косметический слой)
+  useEffect(() => {
+    if (!paperTexture) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let texCanvas = textureCanvasRef.current;
+    if (!texCanvas) {
+      texCanvas = document.createElement('canvas');
+      textureCanvasRef.current = texCanvas;
+    }
+    const targetW = Math.round(canvasWidth * dpr);
+    const targetH = Math.round(canvasHeight * dpr);
+    if (texCanvas.width !== targetW || texCanvas.height !== targetH) {
+      texCanvas.width = targetW;
+      texCanvas.height = targetH;
+    }
+
+    const tctx = texCanvas.getContext('2d');
+    if (!tctx) return;
+    tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    tctx.clearRect(0, 0, canvasWidth, canvasHeight);
+    drawPaperWear(tctx, { canvasWidth, canvasHeight, pxPerMm });
+  }, [canvasWidth, canvasHeight, pxPerMm, paperTexture]);
+
   // 2. Быстрая отрисовка сигналов поверх кэшированной миллиметровой бумаги
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -326,6 +352,10 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
       options,
       snapshot,
     });
+
+    if (paperTexture && textureCanvasRef.current) {
+      ctx.drawImage(textureCanvasRef.current, 0, 0, canvasWidth, canvasHeight);
+    }
   }, [
     canvasWidth,
     canvasHeight,
@@ -344,6 +374,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
     extraLeads,
     rowsCount,
     rowHeightMm,
+    paperTexture,
   ]);
 
   // Координаты измерений хранятся в миллиметрах бумаги и переживают изменение масштаба.
@@ -428,23 +459,24 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
       options,
       snapshot,
       exportMeta,
+      paperTexture,
     });
   };
 
   return (
-    <div className="ecg-paper min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 dark:border-slate-800">
+    <div className="ecg-paper syngo-panel min-w-0 rounded-md border shadow-sm transition-colors">
+      <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-300/60 px-3 py-2 dark:border-slate-700/70">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
             Симуляция 12 отведений
           </span>
 
-          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800">
+          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setLayout('3x4')}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                layout === '3x4' ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                layout === '3x4' ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               3×4 + ритм
@@ -452,20 +484,20 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
             <button
               type="button"
               onClick={() => setLayout('6x2')}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                layout === '6x2' ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                layout === '6x2' ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               6×2
             </button>
           </div>
 
-          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800">
+          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setGainMmMv(10)}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                gainMmMv === 10 ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                gainMmMv === 10 ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               10 мм/мВ
@@ -473,20 +505,20 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
             <button
               type="button"
               onClick={() => setGainMmMv(5)}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                gainMmMv === 5 ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                gainMmMv === 5 ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               5 мм/мВ
             </button>
           </div>
 
-          <div className="flex rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800">
+          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setSpeedMmSec(25)}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                speedMmSec === 25 ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                speedMmSec === 25 ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               25 мм/с
@@ -494,8 +526,8 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
             <button
               type="button"
               onClick={() => setSpeedMmSec(50)}
-              className={`rounded px-2 py-0.5 font-semibold ${
-                speedMmSec === 50 ? 'bg-red-700 text-white' : 'text-slate-600 dark:text-slate-300'
+              className={`px-2 py-0.5 font-bold ${
+                speedMmSec === 50 ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >
               50 мм/с
@@ -507,10 +539,8 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
           {!lockedClinicalSettings && <button
             type="button"
             onClick={onToggleExtraRow}
-            className={`rounded-md border px-2 py-1 font-semibold transition ${
-              showExtraRow
-                ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-600 dark:bg-amber-950/60 dark:text-amber-200'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+            className={`px-2 py-0.5 font-bold ${
+              showExtraRow ? 'syngo-btn-amber' : 'syngo-btn'
             }`}
           >
             + V3R/V4R, V7–V9
@@ -519,15 +549,25 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
           {!lockedClinicalSettings && <button
             type="button"
             onClick={onToggleArtifacts}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 font-semibold transition ${
-              options.artifacts
-                ? 'border-slate-500 bg-slate-700 text-white dark:bg-slate-600'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+              options.artifacts ? 'syngo-btn-active' : 'syngo-btn'
             }`}
           >
             <Sparkles className="h-3 w-3" />
             Артефакты
           </button>}
+
+          <button
+            type="button"
+            onClick={() => setPaperTexture((v) => !v)}
+            title="Реалистичная термобумага: зерно и неравномерный тон (косметический слой, на измерения не влияет)"
+            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+              paperTexture ? 'syngo-btn-active' : 'syngo-btn'
+            }`}
+          >
+            <ScrollText className="h-3 w-3" />
+            Бумага
+          </button>
 
           <button
             type="button"
@@ -537,10 +577,8 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
                 return !v;
               });
             }}
-            className={`flex items-center gap-1 rounded-md border px-2 py-1 font-semibold transition ${
-              caliperEnabled
-                ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+              caliperEnabled ? 'syngo-btn-blue' : 'syngo-btn'
             }`}
           >
             <Ruler className="h-3 w-3" />
@@ -553,10 +591,8 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
                 type="button"
                 onClick={captureSnapshot}
                 title="Зафиксировать текущую кривую как синий пунктирный контур «Было» для сравнения динамики"
-                className={`flex items-center gap-1 rounded-md border px-2 py-1 font-semibold transition ${
-                  snapshot
-                    ? 'border-sky-500 bg-sky-50 text-sky-800 dark:border-sky-600 dark:bg-sky-950/60 dark:text-sky-200'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+                  snapshot ? 'syngo-btn-blue' : 'syngo-btn'
                 }`}
               >
                 <GitCompare className="h-3 w-3" />
@@ -567,7 +603,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
                 type="button"
                 onClick={() => handleExportPng('clean')}
                 title="Скачать PNG-плёнку высокого разрешения без диагноза (раздатка для обучения)"
-                className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
               >
                 <Download className="h-3 w-3" />
                 PNG (чистая)
@@ -577,7 +613,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
                 type="button"
                 onClick={() => handleExportPng('annotated')}
                 title="Скачать PNG-плёнку с названием сценария, артерией и критериями ЭКГ"
-                className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
               >
                 <Download className="h-3 w-3" />
                 PNG (разбор)
@@ -587,7 +623,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
                 type="button"
                 onClick={() => window.print()}
                 title="Распечатать ленту на лист А4 (альбомная ориентация)"
-                className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
               >
                 <Printer className="h-3 w-3" />
                 Печать
@@ -595,11 +631,11 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
             </>
           )}
 
-          <div className="flex items-center rounded-md border border-slate-200 bg-white px-1 dark:border-slate-700 dark:bg-slate-800">
+          <div className="syngo-card flex items-center gap-0.5 px-1 py-0.5">
             <button
               type="button"
               onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.15).toFixed(2)))}
-              className="p-1 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+              className="syngo-btn p-0.5"
               title="Уменьшить"
             >
               <ZoomOut className="h-3.5 w-3.5" />
@@ -607,14 +643,14 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
             <button
               type="button"
               onClick={() => setZoom(1)}
-              className="px-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200"
+              className="px-1.5 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100"
             >
               {Math.round(zoom * 100)}%
             </button>
             <button
               type="button"
               onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
-              className="p-1 text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white"
+              className="syngo-btn p-0.5"
               title="Увеличить"
             >
               <ZoomIn className="h-3.5 w-3.5" />

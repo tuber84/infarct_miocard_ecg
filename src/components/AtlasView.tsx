@@ -306,9 +306,9 @@ export function AtlasView({
   const isStaticNormalOrBenign = !isPathological && !isMimic;
 
   return (
-    <div className="min-h-screen bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="syngo-surface min-h-screen text-slate-900 transition-colors dark:text-slate-100">
       {/* Верхняя шапка */}
-      <header className="z-30 border-b border-slate-200 bg-white/95 shadow-sm backdrop-blur md:sticky md:top-0 dark:border-slate-800 dark:bg-slate-900/95">
+      <header className="syngo-panel z-30 border-b shadow-sm md:sticky md:top-0">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-700 text-white shadow-sm">
@@ -333,7 +333,7 @@ export function AtlasView({
                 const val = e.target.value;
                 if (val !== 'custom') handleSelectCase(val as CaseId);
               }}
-              className="min-w-0 max-w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm focus:border-red-600 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="syngo-select min-w-0 max-w-full px-2.5 py-1.5 text-xs font-semibold focus:outline-none"
             >
               {manualMode && (
                 <option value="custom">Ручной подбор по отведениям</option>
@@ -365,18 +365,16 @@ export function AtlasView({
             </select>
 
             {/* Переключатель правого/левого типа кровоснабжения */}
-            <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
-              <span className="hidden items-center gap-1 pl-2 pr-1 text-[11px] font-semibold text-slate-500 sm:flex dark:text-slate-400">
+            <div className="syngo-card flex items-center gap-1 p-0.5 text-xs">
+              <span className="hidden items-center gap-1 pl-2 pr-1 text-[11px] font-semibold text-slate-600 sm:flex dark:text-slate-300">
                 <GitBranch className="h-3 w-3" />
                 Тип:
               </span>
               <button
                 type="button"
                 onClick={() => setDominance('right')}
-                className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
-                  dominance === 'right'
-                    ? 'bg-slate-800 text-white shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                className={`px-2 py-0.5 text-[11px] font-bold ${
+                  dominance === 'right' ? 'syngo-btn-active' : 'syngo-btn'
                 }`}
               >
                 Правый тип
@@ -384,10 +382,8 @@ export function AtlasView({
               <button
                 type="button"
                 onClick={() => setDominance('left')}
-                className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
-                  dominance === 'left'
-                    ? 'bg-slate-800 text-white shadow-sm dark:bg-slate-950 dark:text-slate-100'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                className={`px-2 py-0.5 text-[11px] font-bold ${
+                  dominance === 'left' ? 'syngo-btn-active' : 'syngo-btn'
                 }`}
               >
                 Левый тип
@@ -400,9 +396,9 @@ export function AtlasView({
       {/* Основной контейнер */}
       <main className="mx-auto max-w-[1600px] space-y-4 p-3 sm:p-4">
         {/* Компактная панель выбора типа ОКС (ИМпST / ИМбпST) и сценариев */}
-        <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
+        <section className="syngo-panel flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 shadow-sm transition-colors">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-700 dark:bg-slate-800">
+            <div className="syngo-card flex flex-wrap gap-0.5 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => {
@@ -411,10 +407,10 @@ export function AtlasView({
                     handleSelectCase(STEMI_CASES[0]);
                   }
                 }}
-                className={`rounded-md px-3 py-1 font-bold transition ${
+                className={`px-3 py-1 font-bold ${
                   activeTabGroup === 'stemi' && effectiveCaseId !== 'normal'
-                    ? 'bg-red-700 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'syngo-btn-red'
+                    : 'syngo-btn'
                 }`}
               >
                 ИМпST (STEMI)
@@ -427,10 +423,10 @@ export function AtlasView({
                     handleSelectCase(NSTEMI_CASES[0]);
                   }
                 }}
-                className={`rounded-md px-3 py-1 font-bold transition ${
+                className={`px-3 py-1 font-bold ${
                   activeTabGroup === 'nstemi' && effectiveCaseId !== 'normal'
-                    ? 'bg-amber-600 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'syngo-btn-amber'
+                    : 'syngo-btn'
                 }`}
               >
                 ОКСбпST / паттерны
@@ -443,10 +439,10 @@ export function AtlasView({
                     handleSelectCase(MIMIC_CASES[0]);
                   }
                 }}
-                className={`rounded-md px-3 py-1 font-bold transition ${
+                className={`px-3 py-1 font-bold ${
                   activeTabGroup === 'mimic' && effectiveCaseId !== 'normal'
-                    ? 'bg-indigo-700 text-white shadow-sm'
-                    : 'text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+                    ? 'syngo-btn-blue'
+                    : 'syngo-btn'
                 }`}
               >
                 Блокады / мимики
@@ -461,16 +457,16 @@ export function AtlasView({
                     key={id}
                     type="button"
                     onClick={() => handleSelectCase(id)}
-                    className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition ${
+                    className={`px-2.5 py-1 text-[11.5px] font-bold ${
                       isSel
                         ? activeTabGroup === 'mimic'
                           ? id === 'lbbb_sgarbossa'
-                            ? 'bg-red-700 text-white shadow-sm'
-                            : 'bg-indigo-700 text-white shadow-sm'
+                            ? 'syngo-btn-red'
+                            : 'syngo-btn-blue'
                           : activeTabGroup === 'nstemi'
-                            ? 'bg-amber-600 text-white shadow-sm'
-                            : 'bg-red-700 text-white shadow-sm'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                            ? 'syngo-btn-amber'
+                            : 'syngo-btn-red'
+                        : 'syngo-btn'
                     }`}
                   >
                     {CHIP_LABELS[id] ?? getAtlasScenario(id).title.split('(')[0].trim()}
@@ -483,10 +479,8 @@ export function AtlasView({
           <button
             type="button"
             onClick={() => handleSelectCase('normal')}
-            className={`rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition ${
-              !manualMode && activeCaseId === 'normal'
-                ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+            className={`px-2.5 py-1 text-[11.5px] font-bold ${
+              !manualMode && activeCaseId === 'normal' ? 'syngo-btn-green' : 'syngo-btn'
             }`}
           >
             Норма
@@ -519,50 +513,47 @@ export function AtlasView({
               reperfused={reperfused}
               dominance={dominance}
               isDark={isDark}
-            /> : <div className="flex min-h-[380px] items-center justify-center rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">Оцените полную ЭКГ и связанные изменения в отведениях. Выберите готовый сценарий сверху, чтобы изучить его анатомию.</div>}
+              ecgContext={{
+                leadProfiles: effectiveLeadProfiles,
+                stageMods,
+                heartRate,
+                options: ecgOptions,
+                preferredLead: defaultMonitorLead,
+              }}
+            /> : <div className="syngo-panel flex min-h-[380px] items-center justify-center rounded-md border p-8 text-center text-sm text-slate-600 dark:text-slate-300">Оцените полную ЭКГ и связанные изменения в отведениях. Выберите готовый сценарий сверху, чтобы изучить его анатомию.</div>}
           </div>
 
           {/* Правая панель: Диагноз ИСА + Бычий глаз AHA */}
           <div className="flex flex-col gap-4 lg:col-span-12 xl:col-span-4">
             {/* Карточка вероятной ИСА */}
             <div
-              className={`rounded-xl border p-3.5 shadow-sm transition-colors ${
+              className={`syngo-panel rounded-md border border-l-4 p-3.5 shadow-sm transition-colors ${
                 manualMode
-                  ? 'border-amber-300 bg-amber-50/60 dark:border-amber-800/70 dark:bg-amber-950/30'
+                  ? 'border-l-amber-500'
                   : isStaticNormalOrBenign
-                    ? 'border-emerald-200 bg-emerald-50/40 dark:border-emerald-900/60 dark:bg-emerald-950/30'
+                    ? 'border-l-emerald-600'
                     : isMimic
-                      ? 'border-indigo-200 bg-white dark:border-indigo-900/60 dark:bg-slate-900'
+                      ? 'border-l-indigo-600'
                       : isUrgentStemiLike
-                        ? 'border-red-200 bg-white dark:border-red-900/60 dark:bg-slate-900'
-                        : 'border-amber-200 bg-white dark:border-amber-900/60 dark:bg-slate-900'
+                        ? 'border-l-red-600'
+                        : 'border-l-amber-500'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5">
                 <span
-                  className={`rounded-md px-2 py-0.5 text-[10.5px] font-bold ${
+                  className={`rounded-[2px] px-2 py-0.5 text-[10.5px] font-bold ${
                     isStaticNormalOrBenign
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                      ? 'bg-emerald-600 text-white'
                       : isMimic
-                        ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        ? 'bg-indigo-600 text-white'
                         : isUrgentStemiLike
-                          ? 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
-                          : 'bg-amber-100 text-amber-900 dark:bg-amber-950/70 dark:text-amber-300'
+                          ? 'bg-red-700 text-white'
+                          : 'bg-amber-600 text-white'
                   }`}
                 >
                   {manualMode ? (hasManualHypothesis ? 'Учебная гипотеза' : 'Недостаточно данных') : resolvedCase.caseData.syndromeBadge}
                 </span>
-                <span
-                  className={`rounded-md border px-2 py-0.5 text-[10.5px] font-semibold ${
-                    isStaticNormalOrBenign
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300'
-                      : isMimic
-                        ? 'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300'
-                        : isUrgentStemiLike
-                          ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-800/70 dark:bg-red-950/50 dark:text-red-300'
-                          : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-300'
-                  }`}
-                >
+                <span className="syngo-inset px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200">
                   {manualMode ? 'Срочность — по клинике и риску' : resolvedCase.caseData.urgencyLabel}
                 </span>
               </div>
@@ -619,7 +610,7 @@ export function AtlasView({
 
               {/* Обоснование локализатора и рекомендации в ручном режиме */}
               {manualMode && (
-                <div className="mt-2.5 space-y-1.5 rounded-lg border border-amber-200 bg-white/80 p-2.5 text-xs dark:border-amber-800/70 dark:bg-slate-900/80">
+                <div className="syngo-card mt-2.5 space-y-1.5 border-l-2 border-l-amber-500 p-2.5 text-xs">
                   {localization.reasoning.map((line, i) => (
                     <div key={i} className="text-slate-700 dark:text-slate-300">
                       • {line}
@@ -636,7 +627,7 @@ export function AtlasView({
                       <button
                         type="button"
                         onClick={() => handleSelectCase(localization.secondaryCaseId!)}
-                        className="font-semibold text-red-700 hover:underline dark:text-red-400"
+                        className="syngo-btn px-2 py-0.5 text-[11px] font-bold"
                       >
                         Открыть сценарий →
                       </button>
@@ -646,14 +637,14 @@ export function AtlasView({
                     {hasManualHypothesis && <button
                       type="button"
                       onClick={() => handleSelectCase(effectiveCaseId)}
-                      className="rounded bg-red-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-800"
+                      className="syngo-btn-red px-2 py-1 text-[11px] font-bold"
                     >
                       Открыть полный учебный сценарий
                     </button>}
                     <button
                       type="button"
                       onClick={handleResetManual}
-                      className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+                      className="syngo-btn flex items-center gap-1 px-2 py-1 text-[11px] font-bold"
                     >
                       <RotateCcw className="h-3 w-3" />
                       Сбросить выбор
@@ -664,8 +655,8 @@ export function AtlasView({
 
               {/* Рекомендация доп. отведений */}
               {recommendedExtraLeads.length > 0 && (
-                <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
-                  <span className="flex items-center gap-1.5 font-semibold">
+                <div className="syngo-card mt-2.5 flex items-center justify-between gap-2 border-l-2 border-l-amber-500 px-2.5 py-1.5 text-[11px]">
+                  <span className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-200">
                     <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                     Доснять: {recommendedExtraLeads.join(', ')}
                   </span>
@@ -673,7 +664,7 @@ export function AtlasView({
                     <button
                       type="button"
                       onClick={() => setShowExtraRow(true)}
-                      className="shrink-0 font-bold text-amber-950 underline dark:text-amber-200"
+                      className="syngo-btn-amber shrink-0 px-2 py-0.5 text-[10.5px] font-bold"
                     >
                       Показать на ленте
                     </button>

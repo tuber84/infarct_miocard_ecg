@@ -79,12 +79,10 @@ const CabreraCircleComponent: React.FC<CabreraCircleProps> = ({ analysis, isDark
   const stArrowLen = Math.min(r - 4, Math.max(24, 18 + analysis.stMagnitudeMm * 14));
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <div className="mb-1 flex items-center justify-between gap-2">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-          Круг Кабрера (фронтальная плоскость)
-        </span>
-        <span className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">ЭОС и вектор ST</span>
+    <div className="syngo-panel flex flex-col rounded-md border p-3 shadow-sm transition-colors">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="syngo-tab">Круг Кабрера</span>
+        <span className="syngo-inset px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300">ЭОС и вектор ST</span>
       </div>
 
       <svg viewBox="0 0 240 216" className="mx-auto w-full max-w-[248px] select-none">

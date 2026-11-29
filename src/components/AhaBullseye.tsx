@@ -153,12 +153,10 @@ const AhaBullseyeComponent: React.FC<AhaBullseyeProps> = ({
       : '#f1f5f9';
 
   return (
-    <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm transition-colors dark:border-slate-800 dark:bg-slate-900">
-      <div className="mb-1 flex items-center justify-between">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-          Сегменты ЛЖ (AHA 17) + ПЖ
-        </span>
-        <span className="text-[10.5px] font-medium text-slate-500 dark:text-slate-400">
+    <div className="syngo-panel flex flex-col rounded-md border p-3 shadow-sm transition-colors">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <span className="syngo-tab">Сегменты ЛЖ (AHA 17) + ПЖ</span>
+        <span className="syngo-inset px-2 py-0.5 text-[10.5px] font-semibold text-slate-700 dark:text-slate-300">
           {dominance === 'right' ? 'Правый тип' : 'Левый тип'}
         </span>
       </div>
