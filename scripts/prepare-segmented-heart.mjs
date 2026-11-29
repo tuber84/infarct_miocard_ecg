@@ -19,10 +19,15 @@ const LEFT_PARENT = {
 const RIGHT_MARKER_OFFSET = { PLB: 0.12, PDA: 0.28 };
 const LEFT_MARKER_OFFSET = { PLB: 0.12, PDA: 0.15 };
 
+// Сечения основного ствола ПКА непосредственно перед границей RCA_prox / RCA_mid.
+// Координаты сняты с рабочих GLB. При замене модели нужно заново сверить эти сечения.
+const RIGHT_RCA_PROX_AXIS = [[0.0087475, 0.6484793, 0.0992165], [0.0044246, 0.6452388, 0.1018187]];
+const LEFT_RCA_PROX_AXIS = [[-0.0184594, 0.1468704, 0.2685864], [-0.0324000, 0.1372132, 0.2763325]];
+
 const key = v => v.toArray().map(x => x.toFixed(6)).join(',');
 const mean = a => a.reduce((s, v) => s.add(v), new Vector3()).divideScalar(a.length);
 
-async function extractGeometry(glbPath, parentMap, markerOffsets = {}) {
+async function extractGeometry(glbPath, parentMap, markerOffsets, rcaProxAxis) {
   const file = fs.readFileSync(glbPath);
   const { scene } = await new GLTFLoader().parseAsync(
     file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength),
@@ -60,7 +65,12 @@ async function extractGeometry(glbPath, parentMap, markerOffsets = {}) {
     const frac = markerOffsets[name] ?? 0;
     let anchor;
     let markerTangent = direction;
-    if (frac > 0) {
+    if (name === 'RCA_prox') {
+      const [start, end] = rcaProxAxis.map(point => new Vector3(...point));
+      const center = start.clone().lerp(end, 0.5);
+      anchor = p.reduce((best, v) => v.distanceToSquared(center) < best.distanceToSquared(center) ? v : best, p[0]);
+      markerTangent = end.sub(start).normalize();
+    } else if (frac > 0) {
       const maxProj = Math.max(...p.map(v => v.clone().sub(entry).dot(direction)));
       const sliceAt = f => p.filter(v => Math.abs(v.clone().sub(entry).dot(direction) - maxProj * f) < maxProj * 0.035);
       const slice = sliceAt(frac);
@@ -88,6 +98,7 @@ async function extractGeometry(glbPath, parentMap, markerOffsets = {}) {
       end: end.toArray(),
       marker: anchor.toArray(),
       tangent: markerTangent.toArray(),
+      ...(name === 'RCA_prox' ? { stenosisAxis: rcaProxAxis } : {}),
     };
   }
   return output;
@@ -96,8 +107,8 @@ async function extractGeometry(glbPath, parentMap, markerOffsets = {}) {
 const rightPath = process.argv[2] ?? 'public/models/heart/heart_segmented.glb';
 const leftPath = process.argv[3] ?? 'public/models/heart/heart_artery_left_type.glb';
 
-const rightGeometry = await extractGeometry(rightPath, RIGHT_PARENT, RIGHT_MARKER_OFFSET);
-const leftGeometry = await extractGeometry(leftPath, LEFT_PARENT, LEFT_MARKER_OFFSET);
+const rightGeometry = await extractGeometry(rightPath, RIGHT_PARENT, RIGHT_MARKER_OFFSET, RIGHT_RCA_PROX_AXIS);
+const leftGeometry = await extractGeometry(leftPath, LEFT_PARENT, LEFT_MARKER_OFFSET, LEFT_RCA_PROX_AXIS);
 
 const tsSource =
   '// Геометрические ориентиры из heart_segmented.glb (правый тип) и heart_artery_left_type.glb (левый тип); координаты исходного экспорта Houdini.\n' +

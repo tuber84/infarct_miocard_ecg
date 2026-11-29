@@ -186,6 +186,54 @@ app.whenReady().then(async () => {
       return { scenarios: 'Переключения STEMI/ОКСбпST, коллатералей Rentrop, ориентиров и режима КАГ подготовлены', readyForAngioShot: true };
     })()`);
     fs.writeFileSync(path.join(outputDir, 'angio-fluoro.png'), (await win.webContents.capturePage()).toPNG());
+    const stenosisFrame = await win.webContents.executeJavaScript(`(async () => {
+      const click = async label => {
+        const button = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label);
+        if (!button) throw new Error('Нет кнопки ' + label);
+        button.click();
+        await new Promise(resolve => setTimeout(resolve, 160));
+      };
+      await click('Rentrop 3');
+      await click('ОКСбпST / паттерны');
+      await click('ИМбпST нижн.');
+      await click('Левый тип');
+      await click('Правый тип');
+      await click('Велленс A');
+      await new Promise(resolve => setTimeout(resolve, 900));
+      if (!document.body.innerText.includes('· стеноз')) throw new Error('Нет подписи стеноза при Велленсе');
+      const points = document.querySelector('select[aria-label="Точка стеноза на КАГ"]');
+      const pick = async id => {
+        points.value = id;
+        points.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 90));
+      };
+      if (points.options.length !== 11) throw new Error('Карта должна содержать 10 точек и возврат к сценарию');
+      for (const option of [...points.options].slice(1)) {
+        await pick(option.value);
+        if (!document.body.innerText.includes(option.textContent + ' · стеноз')) throw new Error('Нет стеноза в ' + option.value);
+      }
+      await pick('lad_mid');
+      await click('Подпись');
+      await click('Подписи выкл.');
+      const target = [...document.querySelectorAll('div')].find(el => !el.children.length && el.textContent === 'ДВ1 (D1)');
+      const anchor = target?.closest('[style*="translate3d"]');
+      if (!anchor) throw new Error('Нет 3D-маркера ДВ1');
+      const box = anchor.getBoundingClientRect();
+      const surface = document.querySelector('canvas');
+      const eventInit = { bubbles: true, clientX: box.x, clientY: box.y, pointerId: 1, button: 0 };
+      surface.dispatchEvent(new PointerEvent('pointerdown', eventInit));
+      surface.dispatchEvent(new PointerEvent('pointerup', eventInit));
+      surface.dispatchEvent(new MouseEvent('click', eventInit));
+      await new Promise(resolve => setTimeout(resolve, 160));
+      if (points.value !== 'd1') throw new Error('Клик по маркеру не перенёс стеноз в ДВ1');
+      await click('Все подписи');
+      await pick('');
+      const canvas = document.querySelector('canvas');
+      canvas.scrollIntoView({ block: 'center' });
+      const { x, y, width, height } = canvas.getBoundingClientRect();
+      return { x: Math.round(x), y: Math.round(y), width: Math.floor(width), height: Math.floor(height) };
+    })()`);
+    fs.writeFileSync(path.join(outputDir, 'angio-stenosis.png'), (await win.webContents.capturePage(stenosisFrame)).toPNG());
     const finalResults = await win.webContents.executeJavaScript(`(async () => {
       const wait = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
       const check = (condition, message) => { if (!condition) throw new Error(message); };
@@ -194,7 +242,7 @@ app.whenReady().then(async () => {
         check(button, 'Не найдена кнопка: ' + text); button.click(); await wait();
       };
       const text = () => document.body.innerText;
-      await click('Rentrop 3');
+      await click('ИМпST (STEMI)');
       await click('Анатомия 3D');
       await click('ПКА прокс.');
       await wait(800);

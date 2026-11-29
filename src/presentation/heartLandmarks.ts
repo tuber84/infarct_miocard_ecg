@@ -114,7 +114,15 @@ function buildHeartLandmarks(geom: SegmentGeometryMap): Partial<Record<CaseId, O
 
 /** Привязки к конкретной геометрии сердца; не входят в медицинское ядро. */
 export const HEART_LANDMARKS = buildHeartLandmarks(HEART_SEGMENT_GEOMETRY);
-export const HEART_LANDMARKS_LEFT = buildHeartLandmarks(HEART_SEGMENT_GEOMETRY_LEFT);
+export const HEART_LANDMARKS_LEFT: Partial<Record<CaseId, OcclusionLandmark>> = {
+  ...buildHeartLandmarks(HEART_SEGMENT_GEOMETRY_LEFT),
+  nstemi_inf: {
+    mesh: 'LCx',
+    localPos: [...HEART_SEGMENT_GEOMETRY_LEFT.LCx.marker],
+    vesselRegion: 'nstemi_inf',
+    replacesBaseMarker: 'lcx',
+  },
+};
 
 export function getHeartLandmarks(dominance: Dominance): Partial<Record<CaseId, OcclusionLandmark>> {
   return dominance === 'left' ? HEART_LANDMARKS_LEFT : HEART_LANDMARKS;

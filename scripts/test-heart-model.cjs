@@ -20,6 +20,8 @@ const {
 const { getHeartSegmentGeometry } = require('../src/presentation/heartSegmentGeometry.ts');
 const { CASE_ORDER, CORONARY_CASES } = require('../src/core/content/coronaryCases.ts');
 const { createDiaphragmGeometry } = require('../src/presentation/diaphragm.ts');
+const { createStenosedLumen, getProximalRcaDistalMask, getStenosisAxis } = require('../src/presentation/coronaryStenosis.ts');
+const { createCoronaryStump } = require('../src/presentation/coronaryStump.ts');
 
 function getVertexKeySet(mesh) {
   const p = mesh.geometry.attributes.position;
@@ -105,6 +107,86 @@ async function loadModel(name) {
   const bytes = fs.readFileSync(path.join(__dirname, '../public/models/heart', name));
   return (await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), '')).scene;
 }
+
+test('При ИМпST контрастируемая культя доходит до среза в обеих моделях', async () => {
+  const { Vector3 } = require('three');
+  for (const dominance of ['right', 'left']) {
+    const scene = await loadModel(dominance === 'right' ? 'heart_segmented.glb' : 'heart_artery_left_type.glb');
+    const meshes = {};
+    scene.traverse(node => { if (node.isMesh) meshes[node.name] = node; });
+    for (const id of CASE_ORDER.filter(id => CORONARY_CASES[id].category === 'stemi' && id !== 'rca_prox')) {
+      const segment = getHeartLandmarks(dominance)[id].mesh;
+      const stump = createCoronaryStump(segment, dominance, meshes, 1);
+      assert.ok(stump, `${dominance}: ${id}`);
+      assert.equal(stump.cut.count, meshes[segment].geometry.attributes.position.count);
+      assert.ok(stump.cut.array.includes(0), `${segment}: не заполнен стык с проксимальной артерией`);
+      assert.ok(stump.cut.array.some(distance => distance > 1), `${segment}: не прекращено заполнение дистального русла`);
+      const entry = new Vector3(...getHeartSegmentGeometry(dominance)[segment].entry);
+      const worldLength = meshes[segment].localToWorld(entry).distanceTo(meshes[segment].localToWorld(stump.center.clone()));
+      // Длина культи измеряется по сетке. Прямая от входа до среза зависит от изгиба сосуда.
+      assert.ok(worldLength > 0.001 && worldLength < 0.006, `${dominance}: ${segment}, ${worldLength} м`);
+    }
+  }
+});
+
+test('Стеноз и субокклюзия сужают просвет только в заданном участке обеих моделей', async () => {
+  const { Vector3 } = require('three');
+  for (const dominance of ['right', 'left']) {
+    const scene = await loadModel(dominance === 'right' ? 'heart_segmented.glb' : 'heart_artery_left_type.glb');
+    for (const [id, landmark] of Object.entries(getHeartLandmarks(dominance))) {
+      const presetLesion = CORONARY_CASES[id].lesionType;
+      if (landmark.replacesBaseMarker && presetLesion === 'occlusion') continue;
+      const lesion = presetLesion === 'subocclusion' ? 'subocclusion' : 'stenosis';
+      const segment = getHeartLandmarks(dominance)[id].mesh;
+      assert.equal(segment, affectedArterySegments(id, dominance)[0]);
+      const original = scene.getObjectByName(segment).geometry;
+      const axis = getStenosisAxis(dominance, segment);
+      assert.ok(axis, id);
+      const geometry = createStenosedLumen(original, axis, lesion);
+      const start = new Vector3(...axis[0]);
+      const direction = new Vector3(...axis[1]).sub(start);
+      const length = direction.length();
+      direction.normalize();
+      let waistVertices = 0;
+      const before = original.getAttribute('position');
+      const after = geometry.getAttribute('position');
+      for (let i = 0; i < before.count; i++) {
+        const a = new Vector3().fromBufferAttribute(before, i).sub(start);
+        const b = new Vector3().fromBufferAttribute(after, i).sub(start);
+        const along = a.dot(direction);
+        const t = along / length;
+        const radius = a.clone().addScaledVector(direction, -along).length();
+        if (t <= 0 || t >= 1 || radius > length / 2) assert.deepEqual(a, b);
+        else if (Math.abs(t - 0.5) < 0.1) {
+          const fraction = b.addScaledVector(direction, -along).length() / radius;
+          assert.ok(fraction > 0.1 && fraction < (lesion === 'subocclusion' ? 0.26 : 0.39), id);
+          waistVertices++;
+        }
+      }
+      assert.ok(waistVertices >= 3, `${dominance} ${id}: нет вершин в горловине`);
+      if (segment === 'RCA_prox') {
+        const nextSegment = scene.getObjectByName('RCA_mid');
+        const seam = getVertexKeySet(nextSegment);
+        const distal = getProximalRcaDistalMask(original, dominance);
+        const marker = new Vector3(...landmark.localPos);
+        let seamCount = 0;
+        let markerDistance = Infinity;
+        for (let i = 0; i < before.count; i++) {
+          const vertex = new Vector3().fromBufferAttribute(before, i);
+          const key = vertex.toArray().map(value => value.toFixed(5)).join(',');
+          if (!seam.has(key)) continue;
+          seamCount++;
+          markerDistance = Math.min(markerDistance, marker.distanceTo(vertex));
+          assert.equal(distal[i], 1, `${dominance}: стык должен быть за поражением`);
+          assert.deepEqual(new Vector3().fromBufferAttribute(after, i), vertex, `${dominance}: нарушен стык ПКА`);
+        }
+        assert.ok(seamCount > 0 && markerDistance < length, `${dominance}: маркер ПКА далеко от стыка`);
+        assert.ok(distal.includes(0), `${dominance}: должен сохраняться просвет до поражения`);
+      }
+      geometry.dispose();
+    }
+  }
+});
 
 test('Экспорт правого типа загружается, сохраняет Cd, нормали и все клинические маркеры на поверхности', async () => {
   const scene = await loadModel('heart_segmented.glb');
@@ -195,17 +277,28 @@ test('Поражения не затрагивают посторонний ба
 
 test('Ориентиры КАГ и оба коронарных дерева совмещены в общем масштабе', async () => {
   const { Box3, Vector3 } = await import('three');
-  const [right, left, lungs, spine] = await Promise.all(
+  const [right, left, lungs, skeleton] = await Promise.all(
     ['heart_segmented.glb', 'heart_artery_left_type.glb', 'lungs.glb', 'spine.glb'].map(loadModel)
   );
   const heartBounds = new Box3().setFromObject(right);
   const lungBounds = new Box3().setFromObject(lungs);
-  const spineBounds = new Box3().setFromObject(spine);
+  const spine = skeleton.getObjectByName('spine_spine_0');
+  const ribs = skeleton.getObjectByName('ribs_ribs_0');
+  const sternum = skeleton.getObjectByName('sternum_sternum_0');
+  assert.ok(spine?.isMesh && ribs?.isMesh && sternum?.isMesh && skeleton.getObjectByName('cartilages_cartilages_0')?.isMesh,
+    'В GLB должны быть позвоночник, рёбра, грудина и хрящи');
+  const spineBounds = new Box3().setFromObject(spine, true);
+  const ribBounds = new Box3().setFromObject(ribs, true);
+  const sternumBounds = new Box3().setFromObject(sternum, true);
   const heartSize = heartBounds.getSize(new Vector3());
   const normScale = 3.15 / Math.max(heartSize.x, heartSize.y, heartSize.z);
   assert.ok(lungBounds.min.y < heartBounds.min.y && lungBounds.max.y > heartBounds.max.y);
   assert.ok(Math.abs(spineBounds.getCenter(new Vector3()).x - lungBounds.getCenter(new Vector3()).x) < heartSize.x * 0.1);
-  assert.ok(spineBounds.max.z < heartBounds.min.z, 'Позвоночник должен находиться позади сердца');
+  const heartCenter = heartBounds.getCenter(new Vector3());
+  assert.ok(spineBounds.getCenter(new Vector3()).z < heartBounds.min.z && sternumBounds.max.z > heartBounds.max.z,
+    'Сердце должно находиться между позвоночником и грудиной');
+  assert.ok(ribBounds.min.x < lungBounds.min.x && ribBounds.max.x > lungBounds.max.x &&
+    ribBounds.min.y < heartCenter.y && ribBounds.max.y > heartCenter.y, 'Рёбра должны охватывать грудную клетку на уровне сердца');
   const markerPos = (scene, landmark) =>
     scene.getObjectByName(landmark.mesh).localToWorld(new Vector3(...landmark.localPos));
   const rightLm = getHeartLandmarks('right');

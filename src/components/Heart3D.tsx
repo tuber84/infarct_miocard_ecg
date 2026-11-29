@@ -13,11 +13,15 @@ import { getHeartSegmentGeometry } from '../presentation/heartSegmentGeometry';
 import { getHeartLandmarks } from '../presentation/heartLandmarks';
 import { ARTERY_LABELS } from '../presentation/arteryLabels';
 import { createDiaphragmGeometry } from '../presentation/diaphragm';
+import { createFluoroMaterial } from '../presentation/fluoroscopy';
+import { createStenosedLumen, getProximalRcaDistalMask, getStenosisAxis } from '../presentation/coronaryStenosis';
+import { createCoronaryStump } from '../presentation/coronaryStump';
 import React, {
   Component,
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,9 +56,8 @@ import {
 import {
   CASE_ORDER,
   CORONARY_CASES,
-  resolveCaseForDominance,
 } from '../core/content/coronaryCases';
-import { CaseId, Dominance } from '../core/types';
+import { CaseId, Dominance, LesionType } from '../core/types';
 import type { TrainingAngiographyView } from '../core/scenarios/types';
 import {
   CArmAngles,
@@ -94,11 +97,19 @@ const BADGE_SCALE_STYLE: React.CSSProperties = {
 };
 
 const ARTERY_NAMES: readonly string[] = ARTERY_SEGMENTS;
+const ANGIO_CONTRAST_GRAY = 0.012;
+const stenosisPoints = CASE_ORDER.filter(id => {
+  const landmark = getHeartLandmarks('right')[id];
+  return landmark && !landmark.replacesBaseMarker;
+});
 
 interface LandmarkWorldPos {
   caseId: CaseId;
   worldPos: THREE.Vector3;
   quaternion: THREE.Quaternion;
+  stenosisPos?: THREE.Vector3;
+  stenosisRotation?: THREE.Quaternion;
+  stumpPos?: THREE.Vector3;
 }
 
 class CanvasErrorBoundary extends Component<
@@ -207,7 +218,7 @@ function CameraRig({
   onAnglesLiveChangeRef.current = onAnglesLiveChange;
 
   useEffect(() => {
-    scene.background = viewMode === 'angio' ? new THREE.Color('#d2dae2') : null;
+    scene.background = viewMode === 'angio' ? new THREE.Color('#cecece') : null;
     invalidate();
   }, [viewMode, scene, invalidate]);
 
@@ -322,6 +333,7 @@ function CameraRig({
 }
 
 interface HeartSceneProps extends Heart3DProps {
+  lesionType: LesionType;
   viewMode: ViewMode;
   angioSystem: AngioSystem;
   showDistalGhost: boolean;
@@ -356,11 +368,7 @@ function setupArteryMesh(mesh: THREE.Mesh, meshName: string, dominance: Dominanc
     metalness: 0.08,
     transparent: false,
   });
-  const angioMat = new THREE.MeshBasicMaterial({
-    vertexColors: true,
-    transparent: true,
-    depthWrite: false,
-  });
+  const angioMat = createFluoroMaterial('#ffffff', 1, { artery: true });
 
   const posAttr = mesh.geometry.attributes.position;
   const colors = new Float32Array(posAttr.count * 4).fill(1);
@@ -392,6 +400,11 @@ function setupArteryMesh(mesh: THREE.Mesh, meshName: string, dominance: Dominanc
     inLcaFlags[i] = isLcaMesh ? 1 : 0;
   }
 
+  mesh.geometry.setAttribute('contrastDistance', new THREE.BufferAttribute(dists, 1));
+  mesh.geometry.setAttribute('stumpDistance', new THREE.BufferAttribute(new Float32Array(posAttr.count), 1));
+  if (meshName === 'RCA_prox') {
+    mesh.userData.distalToProximalRcaLesion = getProximalRcaDistalMask(mesh.geometry, dominance);
+  }
   mesh.userData.anatMat = anatMat;
   mesh.userData.angioMat = angioMat;
   mesh.material = anatMat;
@@ -401,12 +414,14 @@ function setupArteryMesh(mesh: THREE.Mesh, meshName: string, dominance: Dominanc
 
 function computeLandmarksForDominance(
   dominance: Dominance,
-  meshMap: Record<string, THREE.Mesh>
+  meshMap: Record<string, THREE.Mesh>,
+  sceneScale: number,
 ): LandmarkWorldPos[] {
   const landmarkDefs = getHeartLandmarks(dominance);
   const segmentGeom = getHeartSegmentGeometry(dominance);
   const computed: LandmarkWorldPos[] = [];
 
+  const stumps = new Map<ArterySegment, THREE.Vector3>();
   for (const id of CASE_ORDER) {
     const landmark = landmarkDefs[id];
     if (!landmark) continue;
@@ -433,6 +448,19 @@ function computeLandmarksForDominance(
       posAttr.getY(bestIdx),
       posAttr.getZ(bestIdx)
     );
+    const { lesionType: lesion, category } = CORONARY_CASES[id];
+    if (category === 'stemi' && !stumps.has(landmark.mesh)) {
+      const stump = createCoronaryStump(landmark.mesh, dominance, meshMap, sceneScale);
+      if (stump) {
+        targetMesh.geometry.setAttribute('stumpDistance', stump.cut);
+        targetMesh.userData.stumpArrival = segmentContrastDistance(landmark.mesh, stump.center.x, stump.center.y, stump.center.z, dominance);
+        stumps.set(landmark.mesh, targetMesh.localToWorld(stump.center));
+      }
+    }
+    const axis = getStenosisAxis(dominance, landmark.mesh);
+    const stenosisPos = axis && targetMesh.localToWorld(new THREE.Vector3(...axis[0]).lerp(new THREE.Vector3(...axis[1]), 0.5));
+    const stenosisRotation = axis && stenosisPos && new THREE.Quaternion().setFromUnitVectors(UP_AXIS,
+      targetMesh.localToWorld(new THREE.Vector3(...axis[1])).sub(stenosisPos).normalize());
     const worldPos = targetMesh.localToWorld(localPt.clone());
 
     const neighborLocal = localPt
@@ -446,8 +474,11 @@ function computeLandmarksForDominance(
 
     computed.push({
       caseId: id,
-      worldPos,
-      quaternion,
+      worldPos: (lesion === 'stenosis' || lesion === 'subocclusion') && stenosisPos ? stenosisPos : worldPos,
+      quaternion: (lesion === 'stenosis' || lesion === 'subocclusion') && stenosisRotation ? stenosisRotation : quaternion,
+      stenosisPos,
+      stenosisRotation,
+      stumpPos: category === 'stemi' && lesion === 'occlusion' ? stumps.get(landmark.mesh) : undefined,
     });
   }
 
@@ -456,6 +487,7 @@ function computeLandmarksForDominance(
 
 function HeartSceneContent({
   activeCaseId,
+  lesionType,
   exercise,
   onSelectCase,
   timeline,
@@ -560,7 +592,7 @@ function HeartSceneContent({
               const importedMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
               importedMaterials.forEach((material) => material.dispose());
               const anatMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.62, metalness: 0 });
-              const angioMat = new THREE.MeshBasicMaterial({ color: '#64748b', transparent: true, opacity: 0.11, depthWrite: false });
+              const angioMat = createFluoroMaterial('#535353', 0.16);
               mesh.userData.anatMat = anatMat;
               mesh.userData.angioMat = angioMat;
               mesh.material = anatMat;
@@ -629,14 +661,7 @@ function HeartSceneContent({
               const mesh = child as THREE.Mesh;
               const importedMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
               importedMaterials.forEach((material) => material.dispose());
-              mesh.material = new THREE.MeshStandardMaterial({
-                color: '#475569',
-                roughness: 0.82,
-                metalness: 0.08,
-                transparent: true,
-                opacity: 0.24,
-                depthWrite: false,
-              });
+              mesh.material = createFluoroMaterial('#474747', mesh.name === 'spine_spine_0' ? 0.18 : 0.11);
               mesh.renderOrder = -1;
             }
           });
@@ -651,14 +676,9 @@ function HeartSceneContent({
               const mesh = child as THREE.Mesh;
               const importedMaterials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
               importedMaterials.forEach((material) => material.dispose());
-              mesh.material = new THREE.MeshStandardMaterial({
-                color: '#f8fafc',
-                roughness: 0.95,
-                metalness: 0.0,
-                transparent: true,
-                opacity: 0.10,
-                depthWrite: false,
-                side: THREE.DoubleSide,
+              mesh.geometry.computeBoundingBox();
+              mesh.material = createFluoroMaterial('#ffffff', 0.62, {
+                lungBounds: mesh.geometry.boundingBox ?? undefined,
               });
               mesh.renderOrder = -2;
             }
@@ -668,13 +688,9 @@ function HeartSceneContent({
         }
 
         const diaphragmGeom = fittedDiaphragm ?? new THREE.SphereGeometry(2.5, 28, 12, 0, Math.PI * 2, 0, Math.PI * 0.36);
-        const diaphragmMesh = new THREE.Mesh(diaphragmGeom, new THREE.MeshBasicMaterial({
-          color: '#64748b',
-          transparent: true,
-          opacity: 0.12,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        }));
+        const diaphragmMaterial = createFluoroMaterial('#626262', 0.22);
+        diaphragmMaterial.side = THREE.DoubleSide;
+        const diaphragmMesh = new THREE.Mesh(diaphragmGeom, diaphragmMaterial);
         if (fittedDiaphragm) {
           thorax.add(diaphragmMesh);
         } else {
@@ -686,8 +702,8 @@ function HeartSceneContent({
 
         fluoro.updateMatrixWorld(true);
 
-        const rightLandmarks = computeLandmarksForDominance('right', rightMeshes);
-        const leftLandmarks = computeLandmarksForDominance('left', leftMeshes);
+        const rightLandmarks = computeLandmarksForDominance('right', rightMeshes, normScale);
+        const leftLandmarks = computeLandmarksForDominance('left', leftMeshes, normScale);
 
         loadedWrapper = wrapper;
         loadedFluoro = fluoro;
@@ -750,11 +766,21 @@ function HeartSceneContent({
     }
   }, [modelGroup, viewMode, dominance]);
 
-  const resolved = useMemo(
-    () => resolveCaseForDominance(activeCaseId, dominance),
-    [activeCaseId, dominance]
-  );
-  const lesionType = resolved.caseData.lesionType;
+  const culprit = getHeartLandmarks(dominance)[activeCaseId]?.mesh;
+  useLayoutEffect(() => {
+    if (!modelGroup || viewMode !== 'angio' || reperfused || !culprit ||
+        (lesionType !== 'stenosis' && lesionType !== 'subocclusion')) return;
+    const axis = getStenosisAxis(dominance, culprit);
+    const mesh = arteryMeshesByDominanceRef.current[dominance][culprit];
+    if (!mesh || !axis) return;
+    const original = mesh.geometry;
+    const narrowed = createStenosedLumen(original, axis, lesionType);
+    mesh.geometry = narrowed;
+    return () => {
+      mesh.geometry = original;
+      narrowed.dispose();
+    };
+  }, [modelGroup, culprit, dominance, lesionType, reperfused, viewMode]);
 
   // Обновление вертексных цветов артерий
   const applyArteryColors = useCallback(
@@ -788,10 +814,20 @@ function HeartSceneContent({
         const dists = distMap[artName];
         const retroDists = retroMap[artName];
         const inLcaFlags = inLcaMap[artName];
+        const affectedSegment = affected.includes(artName as ArterySegment);
+        const proximal = mesh.geometry.getAttribute('proximalToStenosis');
+        const rcaDistal = artName === 'RCA_prox' ? mesh.userData.distalToProximalRcaLesion as Uint8Array : undefined;
+        const inLca = (artName === 'PDA' || artName === 'PLB') ? dominance === 'left' : inLcaFlags[0] === 1;
+        const selectedSystem = angioSystem === 'BOTH' || angioSystem === (inLca ? 'LCA' : 'RCA');
+        const stumpArrival = mesh.userData.stumpArrival as number | undefined;
+        const showStump = viewMode === 'angio' && !reperfused && lesionType === 'occlusion' &&
+          CORONARY_CASES[activeCaseId].category === 'stemi' && artName === culprit && selectedSystem && stumpArrival !== undefined;
+        const angioMat = mesh.userData.angioMat as THREE.ShaderMaterial;
+        angioMat.uniforms.stumpOpacity.value = showStump ? (bolusWave >= stumpArrival ? 0.98 : 0.07) : -1;
 
         for (let i = 0; i < posAttr.count; i++) {
 
-          const distal = affected.includes(artName as ArterySegment);
+          const distal = affectedSegment && (rcaDistal ? rcaDistal[i] === 1 : !proximal?.getX(i));
           if (viewMode === 'anatomy') {
             if (!distal) {
               const base = mesh.userData.baseColors as Float32Array;
@@ -806,12 +842,6 @@ function HeartSceneContent({
               colAttr.setXYZW(i, 0.32, 0.32, 0.32, 1);
             }
           } else {
-            const inLca = (artName === 'PDA' || artName === 'PLB') ? dominance === 'left' : inLcaFlags[i] === 1;
-            const selectedSystem =
-              angioSystem === 'BOTH' ||
-              (angioSystem === 'LCA' && inLca) ||
-              (angioSystem === 'RCA' && !inLca);
-
             if (!selectedSystem && !(distal && collateralsActive)) {
               colAttr.setXYZW(i, 0.35, 0.38, 0.42, 0.03);
               continue;
@@ -829,16 +859,13 @@ function HeartSceneContent({
             const reachedByBolus = dNorm <= bolusWave * flowSpeed;
 
             if (distal && !reperfused) {
-              if (lesionType === 'subocclusion') {
-                colAttr.setXYZW(
-                  i,
-                  0.22,
-                  0.24,
-                  0.28,
-                  reachedByBolus ? 0.42 : showDistalGhost ? 0.14 : 0.05
-                );
+              if (reachedByBolus && (lesionType === 'stenosis' || lesionType === 'subocclusion')) {
+                const opacity = lesionType === 'stenosis' ? 0.92 : 0.86;
+                colAttr.setXYZW(i, ANGIO_CONTRAST_GRAY, ANGIO_CONTRAST_GRAY, ANGIO_CONTRAST_GRAY, opacity);
+              } else if (lesionType === 'subocclusion') {
+                colAttr.setXYZW(i, 0.22, 0.24, 0.28, showDistalGhost ? 0.14 : 0.05);
               } else if (lesionType === 'stenosis') {
-                colAttr.setXYZW(i, 0.1, 0.12, 0.16, reachedByBolus ? 0.78 : 0.08);
+                colAttr.setXYZW(i, 0.1, 0.12, 0.16, 0.08);
               } else if (collateralsActive) {
                 const rDist = retroDists ? retroDists[i] : 1;
                 const retroProgress = Math.max(0, (bolusWave - collateralParams.delay) * 0.85);
@@ -853,14 +880,14 @@ function HeartSceneContent({
             } else if (!reachedByBolus) {
               colAttr.setXYZW(i, 0.32, 0.35, 0.4, 0.07);
             } else {
-              colAttr.setXYZW(i, 0.06, 0.07, 0.1, 0.94);
+              colAttr.setXYZW(i, ANGIO_CONTRAST_GRAY, ANGIO_CONTRAST_GRAY, ANGIO_CONTRAST_GRAY, 0.98);
             }
           }
         }
         colAttr.needsUpdate = true;
       }
     },
-    [activeCaseId, dominance, reperfused, lesionType, viewMode, angioSystem, showDistalGhost, rentropGrade]
+    [activeCaseId, culprit, dominance, reperfused, lesionType, viewMode, angioSystem, showDistalGhost, rentropGrade]
   );
 
   useEffect(() => {
@@ -882,7 +909,6 @@ function HeartSceneContent({
   }, [
     modelGroup,
     activeCaseId,
-    resolved,
     timeline,
     reperfused,
     viewMode,
@@ -921,14 +947,7 @@ function HeartSceneContent({
 
   const landmarkDefs = getHeartLandmarks(dominance);
   const activeLandmarks = landmarksByDominance[dominance];
-  const isLeftDominantNstemiInf =
-    activeCaseId === 'nstemi_inf' && dominance === 'left';
-  const replacedBaseMarkerId = isLeftDominantNstemiInf
-    ? 'lcx'
-    : landmarkDefs[activeCaseId]?.replacesBaseMarker;
-  const lcxLandmark = isLeftDominantNstemiInf
-    ? activeLandmarks.find((item) => item.caseId === 'lcx')
-    : undefined;
+  const replacedBaseMarkerId = landmarkDefs[activeCaseId]?.replacesBaseMarker;
 
   return (
     <group>
@@ -956,6 +975,8 @@ function HeartSceneContent({
           isActive;
 
         if (viewMode === 'angio' && !visibleInAngio) return null;
+        const showStump = viewMode === 'angio' && isActive && lesionType === 'occlusion' &&
+          CORONARY_CASES[activeCaseId].category === 'stemi' && lm.stumpPos !== undefined;
 
         if (exercise) {
           const index = exercise.targets.indexOf(lm.caseId);
@@ -965,7 +986,7 @@ function HeartSceneContent({
           const selected = exercise.selected === lm.caseId;
           if (exercise.revealed && !correct && !selected) return null;
           return (
-            <Html key={lm.caseId} position={lm.worldPos} center zIndexRange={[10, 0]}>
+            <Html key={lm.caseId} position={lm.stumpPos ?? lm.worldPos} center zIndexRange={[10, 0]}>
               <button
                 type="button"
                 disabled={exercise.revealed}
@@ -985,17 +1006,11 @@ function HeartSceneContent({
           );
         }
 
-        const effectiveWorldPos =
-          isActive && isLeftDominantNstemiInf && lcxLandmark
-            ? lcxLandmark.worldPos
-            : lm.worldPos;
-        const effectiveQuaternion =
-          isActive && isLeftDominantNstemiInf && lcxLandmark
-            ? lcxLandmark.quaternion
-            : lm.quaternion;
-
-        const isNonOcclusiveActive =
-          isActive && (lesionType === 'subocclusion' || lesionType === 'stenosis');
+        const isNonOcclusive = lesionType === 'subocclusion' || lesionType === 'stenosis';
+        const isNonOcclusiveActive = isActive && isNonOcclusive;
+        const stenosisMap = viewMode === 'angio' && isNonOcclusive;
+        const position = (showStump ? lm.stumpPos : stenosisMap ? lm.stenosisPos : undefined) ?? lm.worldPos;
+        const showLumen = viewMode === 'angio' && isNonOcclusiveActive && !reperfused;
         const angioStatusSuffix =
           viewMode === 'angio' && isActive && !reperfused
             ? lesionType === 'occlusion'
@@ -1006,7 +1021,7 @@ function HeartSceneContent({
             : '';
 
         return (
-          <group key={lm.caseId} position={effectiveWorldPos}>
+          <group key={lm.caseId} position={position}>
             <mesh
               onClick={(e) => {
                 e.stopPropagation();
@@ -1036,6 +1051,7 @@ function HeartSceneContent({
                 ]}
               />
               <meshStandardMaterial
+                visible={!showLumen && (!showStump || reperfused || isHovered)}
                 color={
                   isActive
                     ? reperfused
@@ -1076,7 +1092,7 @@ function HeartSceneContent({
               />
             </mesh>
 
-            {isActive && !reperfused && (
+            {isActive && !reperfused && !showLumen && (!showStump || isHovered) && (
               <>
                 {viewMode === 'anatomy' && (
                   <mesh ref={thrombusRef}>
@@ -1110,7 +1126,7 @@ function HeartSceneContent({
             )}
 
             {isActive && reperfused && (
-              <mesh quaternion={effectiveQuaternion}>
+              <mesh quaternion={stenosisMap && lm.stenosisRotation ? lm.stenosisRotation : lm.quaternion}>
                 <cylinderGeometry args={[0.062, 0.062, 0.22, 14, 4, true]} />
                 <meshStandardMaterial
                   color={viewMode === 'angio' ? '#1e293b' : '#e2e8f0'}
@@ -1126,8 +1142,8 @@ function HeartSceneContent({
             {(labelMode === 'all' ||
               (labelMode === 'active' && (isActive || isHovered))) && (
               <ArteryLabel
-                worldPos={effectiveWorldPos}
-                text={`${ARTERY_LABELS[isActive && isLeftDominantNstemiInf ? 'LCx' : landmarkDefs[lm.caseId]!.mesh].shortRu}${angioStatusSuffix}`}
+                worldPos={position}
+                text={`${ARTERY_LABELS[landmarkDefs[lm.caseId]!.mesh].shortRu}${angioStatusSuffix}`}
                 className={`whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-semibold shadow-md transition-colors ${
                   isActive
                     ? reperfused
@@ -1393,6 +1409,17 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   const isExercise = Boolean(exercise);
   const savedView = exercise?.recordedView;
   const [viewMode, setViewMode] = useState<ViewMode>(exercise ? 'angio' : 'anatomy');
+  const activeLesionType = CORONARY_CASES[props.activeCaseId].lesionType;
+  const canPlaceStenosis = !exercise && viewMode === 'angio' &&
+    (activeLesionType === 'stenosis' || activeLesionType === 'subocclusion');
+  const [chosenPoint, setChosenPoint] = useState<CaseId | null>(null);
+  useEffect(() => setChosenPoint(null), [props.activeCaseId, viewMode]);
+  const pointOverride = canPlaceStenosis ? chosenPoint : null;
+  const sceneCaseId = pointOverride ?? props.activeCaseId;
+  const landmarks = getHeartLandmarks(props.dominance);
+  const chooseStenosisPoint = useCallback((id: CaseId | null) => {
+    setChosenPoint(stenosisPoints.includes(id as CaseId) ? id : null);
+  }, []);
   const [angioSystem, setAngioSystem] = useState<AngioSystem>(savedView?.system ?? (exercise ? 'BOTH' : 'LCA'));
   const [showDistalGhost, setShowDistalGhost] = useState(false);
   const [bolusNonce, setBolusNonce] = useState(0);
@@ -1472,7 +1499,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     if (nextMode === 'angio') {
       setShowCArmHud(true);
       setShowGuideCard(true);
-      const opt = getOptimalProjectionForCase(props.activeCaseId, props.dominance);
+      const opt = getOptimalProjectionForCase(sceneCaseId, props.dominance);
       const proj = PROJECTION_MAP[opt.projectionId];
       setAngioSystem(opt.system);
       setSelectedProjectionId(proj.id);
@@ -1485,10 +1512,10 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
 
   useEffect(() => {
     if (!isExercise && viewMode === 'angio') {
-      const opt = getOptimalProjectionForCase(props.activeCaseId, props.dominance);
+      const opt = getOptimalProjectionForCase(sceneCaseId, props.dominance);
       setAngioSystem(opt.system);
     }
-  }, [props.activeCaseId, props.dominance, viewMode, isExercise]);
+  }, [sceneCaseId, props.dominance, viewMode, isExercise]);
 
   const handleBolus = () => {
     setBolusNonce((n) => n + 1);
@@ -1505,7 +1532,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   };
 
   const handleOptimalForCase = () => {
-    const opt = getOptimalProjectionForCase(props.activeCaseId, props.dominance);
+    const opt = getOptimalProjectionForCase(sceneCaseId, props.dominance);
     const proj = PROJECTION_MAP[opt.projectionId];
     selectProjection(proj);
     setAngioSystem(opt.system);
@@ -1520,10 +1547,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   );
   const activeProjInfo = nearestProj ?? PROJECTION_MAP[selectedProjectionId];
   const formattedLive = formatCArmAngles(liveAngles);
-  const optimalInfo = getOptimalProjectionForCase(props.activeCaseId, props.dominance);
+  const optimalInfo = getOptimalProjectionForCase(sceneCaseId, props.dominance);
   const optimalProjTitle = PROJECTION_MAP[optimalInfo.projectionId].shortLabel;
 
-  const activeLesionType = CORONARY_CASES[props.activeCaseId].lesionType;
   const donorSystem = useMemo(
     () => getCollateralDonorSystem(props.activeCaseId, props.dominance),
     [props.activeCaseId, props.dominance]
@@ -1652,7 +1678,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               <button
                 type="button"
                 onClick={() => setShowFluoroLandmarks((v) => !v)}
-                title="Показать/скрыть позвоночник, лёгкие и купол диафрагмы"
+                title="Показать или скрыть позвоночник, грудную клетку, лёгкие и диафрагму"
                 className={`rounded-md border px-2 py-0.5 font-medium transition ${
                   showFluoroLandmarks
                     ? 'border-sky-400 bg-sky-50 text-sky-800 dark:border-sky-500/70 dark:bg-sky-950/60 dark:text-sky-200'
@@ -1724,14 +1750,24 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
         </div>
       </div>
 
-      {!exercise && <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">3D показывает поражённые сосуды; зоны миокарда — на схеме AHA.{props.dominance === 'left' ? ' Левый тип показан условно: форма сосудов фиксирована.' : ''}</p>}
+      {canPlaceStenosis && <label className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs font-semibold">
+        Точка стеноза на КАГ
+        <select aria-label="Точка стеноза на КАГ" value={pointOverride ?? ''} onChange={e => chooseStenosisPoint(e.target.value as CaseId)}
+          className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-800">
+          <option value="">По сценарию · {ARTERY_LABELS[landmarks[props.activeCaseId]!.mesh].shortRu}</option>
+          {stenosisPoints.map(id => <option key={id} value={id}>{ARTERY_LABELS[landmarks[id]!.mesh].shortRu}</option>)}
+        </select>
+      </label>}
+      {!exercise && <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{pointOverride
+        ? 'КАГ показывает выбранную точку стеноза. ЭКГ и схема AHA относятся к исходному сценарию.'
+        : '3D показывает поражённые сосуды; зоны миокарда — на схеме AHA.'}{props.dominance === 'left' ? ' Левый тип показан условно: форма сосудов фиксирована.' : ''}</p>}
       {/* 3D Canvas + Флюороскопический HUD */}
       <div
         ref={canvasContainerRef}
         onContextMenu={(e) => e.preventDefault()}
         className={`relative h-[360px] flex-none overflow-hidden sm:h-[460px] ${
           viewMode === 'angio'
-            ? 'bg-[#d2dae2]'
+            ? 'fluoro-viewport bg-[#cecece]'
             : 'bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900'
         }`}
       >
@@ -1746,11 +1782,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
 
         {viewMode === 'angio' && (
           <div
-            className="pointer-events-none absolute inset-0 z-10"
-            style={{
-              background:
-                'radial-gradient(circle at center, transparent 48%, rgba(15, 23, 42, 0.22) 78%, rgba(15, 23, 42, 0.65) 100%)',
-            }}
+            aria-hidden="true"
+            className="fluoro-detector pointer-events-none absolute inset-0 z-[1] overflow-hidden"
+            data-live={isVisible && !savedView}
           />
         )}
 
@@ -1808,9 +1842,10 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
 
         <HeartCanvasViewport
           isVisible={isVisible}
-          activeCaseId={props.activeCaseId}
+          activeCaseId={sceneCaseId}
+          lesionType={activeLesionType}
           exercise={exercise}
-          onSelectCase={props.onSelectCase}
+          onSelectCase={canPlaceStenosis ? chooseStenosisPoint : props.onSelectCase}
           timeline={props.timeline}
           reperfused={props.reperfused}
           dominance={props.dominance}
@@ -1837,7 +1872,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           }`}
         >
           <span className="hidden sm:inline">
-            ЛКМ — вращать · ПКМ — перемещать · Колесо — зум{exercise ? '' : ' · Клик по точке — окклюзия'}
+            ЛКМ — вращать · ПКМ — перемещать · Колесо — зум{exercise ? '' : canPlaceStenosis ? ' · Клик по точке — стеноз' : ' · Клик по точке — поражение'}
           </span>
           <span className="sm:hidden">
             1 палец — вращать · 2 пальца — зум/сдвиг{exercise ? '' : ' · Тап по точке — поражение'}

@@ -27,6 +27,35 @@
   padding-right: calc(1rem + env(safe-area-inset-right, 0px));
 }
 
+/* Небольшая нерезкость рентгеновского кадра смягчает края просвета. */
+.fluoro-viewport canvas {
+  filter: blur(0.85px);
+}
+
+.fluoro-detector {
+  background: radial-gradient(ellipse at center, transparent 45%, rgb(0 0 0 / 15%) 100%);
+}
+
+.fluoro-detector::after {
+  content: '';
+  position: absolute;
+  inset: -16px;
+  background: url('./assets/fluoro-grain.png') repeat;
+  opacity: 0.065;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fluoro-detector[data-live='true']::after {
+    animation: fluoro-grain 320ms steps(1, end) infinite;
+  }
+}
+
+@keyframes fluoro-grain {
+  25% { transform: translate(11px, -7px); }
+  50% { transform: translate(-13px, 4px); }
+  75% { transform: translate(3px, 15px); }
+}
+
 /* Тонкие кастомные скроллбары */
 ::-webkit-scrollbar {
   width: 6px;
