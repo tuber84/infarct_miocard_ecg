@@ -8,7 +8,9 @@ import {
   HeartPulse,
   Moon,
   Radiation,
+  Settings,
   Sun,
+  X,
 } from 'lucide-react';
 import type { AtlasSubTab } from './components/AtlasView';
 import { TrainingPanel, type TrainingSubPanel } from './components/TrainingPanel';
@@ -22,6 +24,10 @@ import { applyTheme, readInitialTheme, type ThemeMode } from './platform/theme';
 
 const AtlasView = lazy(() => import('./components/AtlasView'));
 const IOS_INSTALL_DISMISSED_KEY = 'cardioatlas.iosInstallDismissed.v1';
+const THEME_OPTIONS = [
+  { value: 'light', label: 'Светлая', Icon: Sun },
+  { value: 'dark', label: 'Тёмная', Icon: Moon },
+] as const;
 
 type WorkspaceTab = AtlasSubTab | 'training';
 
@@ -44,7 +50,7 @@ const NAV_ITEMS: {
   { id: 'cathlab', label: 'С-дуга', shortLabel: 'С-дуга', title: 'КАГ (С-дуга) и проекции', Icon: Radiation },
   { id: 'ecg', label: 'ЭКГ', shortLabel: 'ЭКГ', title: 'Живой монитор и 12-канальная лента', Icon: Activity },
   { id: 'insights', label: 'Разбор', shortLabel: 'Разбор', title: 'Клинический разбор и рекомендации РФ', Icon: BookOpen },
-  { id: 'physiology', label: 'Физиология', shortLabel: 'Физиол.', title: 'Физиология и электрофизиология (резерв)', Icon: HeartPulse },
+  { id: 'physiology', label: 'Физиология', shortLabel: 'Физиол.', title: 'Проведение импульса и нормальная ЭКГ', Icon: HeartPulse },
   { id: 'training', label: 'Тренировка', shortLabel: 'Тренинг', title: 'Клинический тренажёр', Icon: ClipboardCheck },
 ];
 
@@ -56,6 +62,7 @@ export default function App() {
   const [atlasCase, setAtlasCase] = useState<CaseId>('lad_prox');
   const [trainingPanel, setTrainingPanel] = useState<TrainingSubPanel>('patient');
   const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
+  const settingsDialog = useRef<HTMLDialogElement>(null);
   const [showIosInstallHint, setShowIosInstallHint] = useState<boolean>(() => {
     if (!isIosSafari || isStandalonePwa || typeof window === 'undefined') return false;
     try {
@@ -79,10 +86,6 @@ export default function App() {
   useEffect(() => {
     applyTheme(theme);
   }, [theme]);
-
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
-  }, []);
 
   useEffect(() => {
     const initial: AppHistoryState = {
@@ -168,6 +171,19 @@ export default function App() {
   );
 
   const activeWorkspaceTab: WorkspaceTab = mode === 'training' ? 'training' : atlasTab;
+  const openSettings = () => settingsDialog.current?.showModal();
+  const mobileSettingsButton = (
+    <button
+      type="button"
+      onClick={openSettings}
+      aria-label="Настройки"
+      aria-haspopup="dialog"
+      aria-controls="app-settings"
+      className="syngo-btn ml-auto inline-flex h-11 w-11 shrink-0 items-center justify-center md:hidden"
+    >
+      <Settings aria-hidden="true" className="h-5 w-5" />
+    </button>
+  );
 
   return (
     <div className="syngo-surface flex h-[100dvh] w-full flex-col overflow-hidden md:flex-row">
@@ -206,23 +222,13 @@ export default function App() {
 
         <button
           type="button"
-          onClick={toggleTheme}
-          aria-label="Переключить тему"
-          aria-pressed={theme === 'dark'}
-          title={theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему'}
-          className="syngo-btn flex w-[60px] flex-col items-center gap-0.5 px-1 py-1.5 text-[9.5px] font-bold"
+          onClick={openSettings}
+          aria-haspopup="dialog"
+          aria-controls="app-settings"
+          className="syngo-btn flex min-h-11 w-[68px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[9.5px] font-bold"
         >
-          {theme === 'dark' ? (
-            <>
-              <Sun className="h-4 w-4 text-amber-500" />
-              <span>Светлая</span>
-            </>
-          ) : (
-            <>
-              <Moon className="h-4 w-4 text-slate-700" />
-              <span>Тёмная</span>
-            </>
-          )}
+          <Settings aria-hidden="true" className="h-4 w-4" />
+          <span>Настройки</span>
         </button>
       </aside>
 
@@ -253,12 +259,16 @@ export default function App() {
               isDark={theme === 'dark'}
               panel={trainingPanel}
               onPanelChange={handleTrainingPanelChange}
+              settingsButton={mobileSettingsButton}
             />
           ) : (
             <Suspense
               fallback={
-                <div className="flex h-full min-h-[240px] items-center justify-center p-6 text-sm text-slate-500 dark:text-slate-400">
-                  Загрузка атласа и 3D-модели…
+                <div className="flex h-full min-h-[240px] flex-col text-sm text-slate-500 dark:text-slate-400">
+                  <div className="flex justify-end px-3 pt-1.5 md:hidden">{mobileSettingsButton}</div>
+                  <div className="flex flex-1 items-center justify-center p-6">
+                    Загрузка атласа и 3D-модели…
+                  </div>
                 </div>
               }
             >
@@ -268,7 +278,7 @@ export default function App() {
                 isDark={theme === 'dark'}
                 activeTab={atlasTab}
                 onTabChange={(nextTab) => navigateToWorkspace(nextTab)}
-                onToggleTheme={toggleTheme}
+                settingsButton={mobileSettingsButton}
               />
             </Suspense>
           )}
@@ -299,6 +309,47 @@ export default function App() {
           );
         })}
       </nav>
+
+      <dialog
+        ref={settingsDialog}
+        id="app-settings"
+        aria-labelledby="app-settings-title"
+        className="syngo-panel m-auto w-[calc(100%_-_2rem)] max-w-sm rounded-md border p-4 shadow-xl backdrop:bg-slate-950/60"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h2 id="app-settings-title" className="text-lg font-bold">Настройки</h2>
+          <form method="dialog">
+            <button
+              type="submit"
+              aria-label="Закрыть настройки"
+              className="syngo-btn inline-flex h-11 w-11 items-center justify-center"
+            >
+              <X aria-hidden="true" className="h-5 w-5" />
+            </button>
+          </form>
+        </div>
+        <fieldset className="mt-3 grid grid-cols-2 gap-2">
+          <legend className="mb-2 text-sm font-semibold">Тема</legend>
+          {THEME_OPTIONS.map(({ value, label, Icon }) => (
+            <label key={value} className="cursor-pointer">
+              <input
+                className="peer sr-only"
+                type="radio"
+                name="app-theme"
+                value={value}
+                checked={theme === value}
+                onChange={() => setTheme(value)}
+              />
+              <span className={`flex min-h-11 items-center justify-center gap-2 px-2 text-sm font-bold peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 ${
+                theme === value ? 'syngo-btn-active' : 'syngo-btn'
+              }`}>
+                <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                {label}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      </dialog>
     </div>
   );
 }

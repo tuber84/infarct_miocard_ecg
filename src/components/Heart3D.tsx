@@ -1815,7 +1815,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
         <div className="hidden md:block">
           <span className="syngo-tab">С-дуга (ЭОП)</span>
           <div className="syngo-card flex justify-center p-2">
-            <CArmDiagram angles={liveAngles} dark compact />
+            <CArmDiagram angles={liveAngles} dark compact onAnglesChange={handleSliderChange} />
           </div>
         </div>
       )}

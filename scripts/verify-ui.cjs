@@ -21,6 +21,20 @@ app.setPath('userData', path.join(outputDir, 'profile'));
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 const errors = [];
 let win;
+
+async function openWorkspace(label) {
+  const nav = [...document.querySelectorAll('[aria-label="Навигация по разделам"]')]
+    .find(element => element.getClientRects().length > 0);
+  const button = [...(nav?.querySelectorAll('button') ?? [])].find(item => item.textContent.trim() === label);
+  if (!button) throw new Error('Не найден раздел «' + label + '»');
+  button.click();
+  for (let i = 0; i < 60; i++) {
+    if (button.getAttribute('aria-current') === 'page') return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error('Не открылся раздел «' + label + '»');
+}
+
 const timeout = setTimeout(() => {
   fs.writeFileSync(path.join(outputDir, 'result.json'), JSON.stringify({ errors: [...errors, 'Превышено время проверки'] }));
   app.exit(1);
@@ -29,8 +43,8 @@ const timeout = setTimeout(() => {
 app.whenReady().then(async () => {
   try {
     win = new BrowserWindow({ show: false, width: 1440, height: 1050, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, offscreen: true } });
-    win.webContents.on('console-message', (_event, level, message) => {
-      if (level === 3) errors.push(message);
+    win.webContents.on('console-message', event => {
+      if (event.level === 'error') errors.push(event.message);
     });
     win.webContents.session.webRequest.onCompleted((details) => {
       if (details.statusCode >= 400) errors.push(`${details.statusCode} ${details.url}`);
@@ -38,15 +52,36 @@ app.whenReady().then(async () => {
     win.webContents.session.webRequest.onErrorOccurred((details) => errors.push(`${details.error} ${details.url}`));
     await win.loadURL('http://localhost:5173/');
     const results = await win.webContents.executeJavaScript(`(async () => {
+      const openWorkspace = ${openWorkspace.toString()};
       const wait = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
       const check = (condition, message) => { if (!condition) throw new Error(message); };
       const click = async (text) => {
-        const button = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
-        check(button, 'Не найдена кнопка: ' + text); button.click(); await wait();
+        const button = [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === text);
+        check(button && !button.disabled, 'Недоступна кнопка «' + text + '»'); button.click(); await wait();
       };
       const text = () => document.body.innerText;
       await wait(3500);
-      check(text().includes('Клинические рекомендации РФ, 2024'), 'Нет обозначения источника');
+      await openWorkspace('Физиология');
+      const physiology = document.querySelector('section[aria-labelledby="physiology-title"]');
+      check(physiology, 'Не открылся модуль «Норма»');
+      const canvases = [...physiology.querySelectorAll('canvas')];
+      check(canvases.length === 2, 'Нет схемы сердца или ЭКГ');
+      const beforeQrs = canvases.map(canvas => canvas.toDataURL());
+      await click('QRS');
+      check(physiology.querySelector('h3').textContent.includes('деполяризация желудочков') &&
+        canvases.every((canvas, index) => canvas.toDataURL() !== beforeQrs[index]),
+      'Комплекс QRS не синхронизирован со схемой и ЭКГ');
+      const physiologyTime = physiology.querySelector('input[type="range"]');
+      const qrsTime = physiologyTime.value;
+      await click('Воспроизвести');
+      check(physiologyTime.value !== qrsTime, 'Курсор ЭКГ не движется при воспроизведении');
+      await click('Пауза');
+      const pausedAt = physiologyTime.value;
+      await wait();
+      check(physiologyTime.value === pausedAt, 'Курсор ЭКГ движется после паузы');
+      await openWorkspace('Разбор');
+      check(text().includes('Основа: клинические рекомендации РФ, 2024'), 'В разборе нет обозначения источника');
+      await openWorkspace('Локализатор');
       await click('ПМЖВ дист.');
       check(text().includes('Дистальный сегмент ПМЖВ (LAD)'), 'Нет правильного названия дистального сегмента');
       check(text().includes('ПМЖВ дист. (LAD)'), 'Нет подписи дистального сегмента на 3D-модели');
@@ -59,13 +94,14 @@ app.whenReady().then(async () => {
       await click('Правый тип');
       await click('ПМЖВ прокс.');
       check(/Круг Кабрера/i.test(text()), 'Нет круга Кабрера');
+      await openWorkspace('ЭКГ');
       await click('Зафиксировать «Было»');
       const comparison = document.querySelector('section[aria-label="Сравнение ЭКГ «Было / Стало»"]');
       check(comparison, 'Нет панели сравнения ЭКГ');
       const comparisonLead = comparison.querySelector('select');
       const comparisonCaption = comparison.querySelector('figcaption');
       check(comparisonLead.value === 'V2', 'Для исходной записи не выбрано V2');
-      await click('Сравнить с ранней успешной реперфузией');
+      await click('ЧКВ · сравнить');
       const reduction = comparisonCaption.textContent.match(/Снижение подъёма ST на ([0-9]+)%/);
       check(reduction && Number(reduction[1]) >= 50, 'Не показано снижение подъёма ST в V2');
       check(comparisonLead.value === 'V2' && comparisonCaption.textContent.startsWith('V2 · ST в точке J'), 'После реперфузии сменилось исходное отведение');
@@ -83,7 +119,8 @@ app.whenReady().then(async () => {
       check(comparisonLead.value === 'V2' && comparison.innerText.includes('Сравнение двух сценариев') &&
         !comparisonCaption.textContent.includes('%'), 'Смена сценария сбросила отведение или показала процент снижения');
       await click('Сбросить «Было»');
-      await click('После ранней успешной реперфузии · TIMI 3');
+      const reperfusion = document.querySelector('button[title="После ранней успешной реперфузии · TIMI 3"]');
+      if (reperfusion) await click('ЧКВ · TIMI 3');
       await click('ПМЖВ прокс.');
       const rhythmSelect = document.querySelector('select[aria-label="Ритм и проводимость"]');
       check(rhythmSelect, 'Нет выбора ритма на мониторе');
@@ -109,17 +146,19 @@ app.whenReady().then(async () => {
       await click('Перикардит');
       await click('СРРЖ (J-notch)');
       await click('Такоцубо');
+      await openWorkspace('Локализатор');
       check(text().includes('Апикальное баллонирование'), 'Нет легенды Такоцубо на схеме AHA');
       await click('ИМпST (STEMI)');
       await click('Левый тип'); await click('Правый тип');
-      await click('Сравнить с ранней успешной реперфузией');
-      check(text().includes('После ранней успешной реперфузии'), 'Нет ветки реперфузии');
-      const slider = document.querySelector('input[type="range"][max="1"]');
+      await click('ЧКВ · сравнить');
+      check(document.querySelector('button[title="После ранней успешной реперфузии · TIMI 3"]'), 'Нет ветки реперфузии');
+      const slider = document.querySelector('input[aria-label="Шкала времени инфаркта"]');
+      check(slider, 'Нет шкалы времени инфаркта');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(slider, '0.8');
       slider.dispatchEvent(new Event('input', { bubbles: true }));
       slider.dispatchEvent(new Event('change', { bubbles: true }));
       await wait();
-      await click('После ранней успешной реперфузии · TIMI 3');
+      await click('ЧКВ · TIMI 3');
       const lead = (name) => [...document.querySelectorAll('button[title="Клик: ST↑ → ST↓ → T↓ → Сброс"]')].find(b => b.querySelector('span')?.textContent === name);
       for (let i = 0; i < 3; i++) { lead('V2').click(); await wait(); }
       check(text().includes('Паттерн пока не определён'), 'Одиночный T ошибочно определил сценарий');
@@ -130,20 +169,45 @@ app.whenReady().then(async () => {
       for (let i = 0; i < 2; i++) { lead('V1').click(); await wait(); }
       check(text().includes('Доснять: V7, V8, V9'), 'Нет задних отведений при неполных данных');
       await click('Показать на ленте');
+      await openWorkspace('ЭКГ');
+      check(document.querySelector('[data-extra-leads-start]'), 'Дополнительные отведения не появились на ленте');
+      await openWorkspace('Локализатор');
       await click('Сброс');
       for (const name of ['II', 'III', 'aVF']) { lead(name).click(); await wait(); }
       check(text().includes('Учебная гипотеза'), 'Не сформирована гипотеза нижнего паттерна');
       check(text().includes('V4R'), 'Нет рекомендации оценить ПЖ');
       await click('Сброс');
       await click('ПМЖВ прокс.');
-      await click('КАГ (С-дуга)');
+      const heartCanvas = document.querySelector('canvas');
+      check(heartCanvas, 'Не загрузился холст 3D-модели');
+      await openWorkspace('С-дуга');
+      check(document.querySelector('canvas') === heartCanvas, 'При переходе на С-дугу пересоздан холст 3D-модели');
       await wait(700);
+      const axialDiagram = document.querySelector('[aria-label="Поворот С-дуги RAO / LAO"]');
+      const sagittalDiagram = document.querySelector('[aria-label="Наклон С-дуги CAU / CRA"]');
+      check(axialDiagram && sagittalDiagram, 'Нет управления углами на схеме С-дуги');
+      const waitForAngle = async (diagram, expected) => {
+        for (let i = 0; i < 30; i++) {
+          if (Number(diagram.getAttribute('aria-valuenow')) === expected) return;
+          await wait(40);
+        }
+        throw new Error('Не установился угол ' + expected);
+      };
+      const initialAxial = Number(axialDiagram.getAttribute('aria-valuenow'));
+      axialDiagram.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      await waitForAngle(axialDiagram, initialAxial + 1);
+      const initialSagittal = Number(sagittalDiagram.getAttribute('aria-valuenow'));
+      sagittalDiagram.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      await waitForAngle(sagittalDiagram, initialSagittal + 1);
+      await click('AP 0°');
+      await wait(800);
       await click('Ориентиры');
       await click('Ориентиры');
       await click('Rentrop 0');
       await click('Rentrop 1');
       await click('Rentrop 2');
-      check(text().includes('Коллатерали: Rentrop 3'), 'Нет индикации коллатералей Rentrop 3 в HUD С-дуги');
+      check(['ПКА', 'ЛКА'].some(donor => text().includes('Rentrop 3 (донор: ' + donor + ')')),
+        'Нет индикации коллатералей Rentrop 3 в HUD С-дуги');
       await wait(900);
       await click('Центр');
       const guide = [...document.querySelectorAll('button')].find(button => button.innerText.startsWith('Справочник проекции'));
@@ -151,7 +215,7 @@ app.whenReady().then(async () => {
       check(guide && timeline, 'Нет справочника или шкалы времени');
       document.querySelector('canvas').scrollIntoView({ block: 'center' });
       await wait();
-      const timelineY = () => timeline.getBoundingClientRect().top + window.scrollY;
+      const timelineY = () => timeline.getBoundingClientRect().top;
       const checkProjection = async (label, title) => {
         const y = timelineY();
         const preset = [...document.querySelectorAll('button')].find(button =>
@@ -185,6 +249,31 @@ app.whenReady().then(async () => {
       await click('Сравнение проекций');
       return { scenarios: 'Переключения STEMI/ОКСбпST, коллатералей Rentrop, ориентиров и режима КАГ подготовлены', readyForAngioShot: true };
     })()`);
+    win.webContents.debugger.attach('1.3');
+    const dragDiagram = async (selector, touch) => {
+      const before = await win.webContents.executeJavaScript(`(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        const box = element.getBoundingClientRect();
+        return { x: box.left + box.width / 2, y: box.top + box.height / 2,
+          delta: box.width / 5, angle: Number(element.getAttribute('aria-valuenow')) };
+      })()`);
+      if (touch) {
+        const point = x => [{ x, y: before.y, id: 1 }];
+        await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point(before.x) });
+        await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: point(before.x + before.delta) });
+        await win.webContents.debugger.sendCommand('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      } else {
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed', x: before.x, y: before.y, button: 'left', clickCount: 1 });
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: before.x + before.delta, y: before.y, button: 'left', buttons: 1 });
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased', x: before.x + before.delta, y: before.y, button: 'left', clickCount: 1 });
+      }
+      await new Promise(resolve => setTimeout(resolve, 300));
+      const after = await win.webContents.executeJavaScript(`Number(document.querySelector(${JSON.stringify(selector)}).getAttribute('aria-valuenow'))`);
+      if (after <= before.angle) throw new Error('Перетаскивание схемы не изменило угол: ' + selector);
+    };
+    await dragDiagram('[aria-label="Поворот С-дуги RAO / LAO"]', false);
+    await dragDiagram('[aria-label="Наклон С-дуги CAU / CRA"]', true);
+    win.webContents.debugger.detach();
     fs.writeFileSync(path.join(outputDir, 'angio-fluoro.png'), (await win.webContents.capturePage()).toPNG());
     const stenosisFrame = await win.webContents.executeJavaScript(`(async () => {
       const click = async label => {
@@ -235,6 +324,7 @@ app.whenReady().then(async () => {
     })()`);
     fs.writeFileSync(path.join(outputDir, 'angio-stenosis.png'), (await win.webContents.capturePage(stenosisFrame)).toPNG());
     const finalResults = await win.webContents.executeJavaScript(`(async () => {
+      const openWorkspace = ${openWorkspace.toString()};
       const wait = (ms = 120) => new Promise(resolve => setTimeout(resolve, ms));
       const check = (condition, message) => { if (!condition) throw new Error(message); };
       const click = async (text) => {
@@ -243,7 +333,7 @@ app.whenReady().then(async () => {
       };
       const text = () => document.body.innerText;
       await click('ИМпST (STEMI)');
-      await click('Анатомия 3D');
+      await openWorkspace('Локализатор');
       await click('ПКА прокс.');
       await wait(800);
       for (const label of ['Подпись', 'Подписи выкл.', 'Все подписи']) await click(label);
@@ -251,53 +341,48 @@ app.whenReady().then(async () => {
       const menu = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
       canvas.dispatchEvent(menu);
       check(menu.defaultPrevented, 'Контекстное меню 3D не подавлено');
+      await openWorkspace('Разбор');
       const details = [...document.querySelectorAll('summary')].find(s => s.textContent.includes('Пороговые критерии'));
+      check(details, 'Нет блока пороговых критериев');
       details.click(); await wait();
       check(text().includes('≥2,5 мм'), 'Нет возрастного порога ST');
+      await openWorkspace('Локализатор');
       return { scenarios: 'Переключения STEMI/ОКСбпST/Блокады, Rentrop, ориентиров, дополнительных отведений, доминирования, реперфузии, ручного ввода, сброса и режима КАГ выполнены', canvases: document.querySelectorAll('canvas').length };
     })()`);
     Object.assign(results, finalResults);
-    const initialTheme = await win.webContents.executeJavaScript(`(async () => {
-      const wait = (ms = 180) => new Promise(resolve => setTimeout(resolve, ms));
-      const toggle = document.querySelector('button[aria-label="Переключить тему"]');
-      if (!toggle) throw new Error('Не найдена кнопка переключения темы');
-      const startedDark = document.documentElement.classList.contains('dark');
-      if (startedDark) {
-        toggle.click();
-        await wait(250);
-        if (document.documentElement.classList.contains('dark')) throw new Error('Не выключился класс dark');
-        if (localStorage.getItem('cardioatlas.theme.v1') !== 'light') throw new Error('Тема light не сохранена');
-      }
-      return { startedDark };
+    const startedDark = await win.webContents.executeJavaScript(`document.documentElement.classList.contains('dark')`);
+    const selectTheme = (theme) => win.webContents.executeJavaScript(`(async () => {
+      const value = ${JSON.stringify(theme)};
+      const settings = [...document.querySelectorAll('button[aria-controls="app-settings"]')]
+        .find(button => button.getClientRects().length > 0);
+      if (!settings) throw new Error('Не найдена кнопка настроек');
+      settings.focus();
+      settings.click();
+      const dialog = document.getElementById('app-settings');
+      if (!dialog.matches(':modal')) throw new Error('Не открылись настройки');
+      dialog.querySelector('input[value="' + value + '"]').click();
+      await new Promise(resolve => setTimeout(resolve, 180));
+      if (document.documentElement.classList.contains('dark') !== (value === 'dark')) throw new Error('Тема не применилась');
+      if (localStorage.getItem('cardioatlas.theme.v1') !== value) throw new Error('Выбор темы не сохранён');
+      dialog.querySelector('button[type="submit"]').click();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      if (dialog.open || document.activeElement !== settings) throw new Error('Не восстановился фокус после закрытия настроек');
     })()`);
+    if (startedDark) await selectTheme('light');
     const screenshot = await win.webContents.capturePage();
     fs.writeFileSync(path.join(outputDir, 'interface.png'), screenshot.toPNG());
-    const themeCheck = await win.webContents.executeJavaScript(`(async () => {
-      const wait = (ms = 180) => new Promise(resolve => setTimeout(resolve, ms));
-      const toggle = document.querySelector('button[aria-label="Переключить тему"]');
-      toggle.click();
-      await wait(250);
-      if (!document.documentElement.classList.contains('dark')) throw new Error('Не применился класс dark');
-      if (localStorage.getItem('cardioatlas.theme.v1') !== 'dark') throw new Error('Тема dark не сохранена');
-      return { startedDark: ${JSON.stringify(initialTheme.startedDark)}, toggledDark: true };
-    })()`);
-    results.darkThemeEnabled = themeCheck;
+    await selectTheme('dark');
+    results.darkThemeEnabled = { startedDark, toggledDark: true };
     fs.writeFileSync(path.join(outputDir, 'interface-dark.png'), (await win.webContents.capturePage()).toPNG());
+    await selectTheme('light');
     await win.webContents.executeJavaScript(`(async () => {
-      const wait = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms));
-      document.querySelector('button[aria-label="Переключить тему"]').click();
-      await wait();
-      if (document.documentElement.classList.contains('dark')) throw new Error('Не выключился класс dark');
-      if (localStorage.getItem('cardioatlas.theme.v1') !== 'light') throw new Error('Тема light не сохранена');
-    })()`);
-    const scrollY = await win.webContents.executeJavaScript(`(async () => {
+      const openWorkspace = ${openWorkspace.toString()};
+      await openWorkspace('Разбор');
       const heading = [...document.querySelectorAll('p')].find(p => p.textContent === 'Основа: клинические рекомендации РФ, 2024');
-      heading.scrollIntoView({ block: 'start', behavior: 'instant' });
-      await new Promise(resolve => setTimeout(resolve, 350));
-      return window.scrollY;
+      if (!heading?.getClientRects().length) throw new Error('В разборе нет видимой подписи источника');
     })()`);
-    if (scrollY <= 0) throw new Error('Не удалось прокрутить к клиническому разбору');
     fs.writeFileSync(path.join(outputDir, 'clinical.png'), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript('(' + openWorkspace.toString() + ')("ЭКГ")');
     for (const [id, filename] of [['normal', 'ecg-normal'], ['lad_prox', 'ecg-stemi'], ['de_winter', 'ecg-de-winter'], ['wellens_a', 'ecg-wellens-a'], ['wellens_b', 'ecg-wellens-b'], ['nstemi_antlat', 'ecg-depression'], ['lbbb_sgarbossa', 'ecg-lbbb-sgarbossa'], ['pericarditis', 'ecg-pericarditis'], ['takotsubo', 'ecg-takotsubo']]) {
       const png = await win.webContents.executeJavaScript(`(async () => {
         const select = document.querySelector('select');
@@ -305,12 +390,12 @@ app.whenReady().then(async () => {
         select.dispatchEvent(new Event('change', { bubbles: true }));
         await new Promise(resolve => setTimeout(resolve, 150));
         const buttons = [...document.querySelectorAll('button')];
-        const caliper = buttons.find(b => b.textContent.trim() === 'Калипер');
+        const caliper = buttons.find(b => b.getClientRects().length && b.textContent.trim() === 'Калипер');
         if (!document.body.innerText.includes('Tк — конец T')) caliper.click();
         buttons.find(b => b.textContent.trim() === '50 мм/с').click();
         await new Promise(resolve => setTimeout(resolve, 150));
         if (!document.body.innerText.includes('Интервалы модели:')) throw new Error('Нет подписи интервалов модели');
-        const canvas = [...document.querySelectorAll('canvas')].at(-1);
+        const canvas = document.querySelector('canvas[aria-label="Лента ЭКГ"]');
         return canvas.toDataURL('image/png');
       })()`);
       fs.writeFileSync(path.join(outputDir, filename + '.png'), Buffer.from(png.split(',')[1], 'base64'));
@@ -374,7 +459,10 @@ app.whenReady().then(async () => {
       check(store.attempts.length === 2 && store.attempts[0].completedAt && !store.attempts[1].completedAt, 'История попыток повреждена');
     })()`);
     results.training = 'Ошибка и верные ответы, блокировка пропуска, восстановление ответа и результата, новая попытка и переход в атлас проверены';
-    win.setSize(390, 844);
+    win.webContents.debugger.attach('1.3');
+    await win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
+      width: 390, height: 844, deviceScaleFactor: 1, mobile: false,
+    });
     await win.webContents.executeJavaScript(`(async () => {
       const wait = () => new Promise(r => setTimeout(r, 250));
       const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
@@ -388,7 +476,6 @@ app.whenReady().then(async () => {
       viewport.scrollIntoView({block:'start'}); await wait();
       if (document.documentElement.scrollWidth > innerWidth + 1) throw new Error('Страница шире телефона');
     })()`);
-    win.webContents.debugger.attach('1.3');
     const coordinates = await win.webContents.executeJavaScript(`(() => {
       const r = document.querySelector('canvas').getBoundingClientRect();
       return { x: r.left + 80, y: r.top + 140 };
@@ -441,13 +528,17 @@ app.whenReady().then(async () => {
     })()`);
     fs.writeFileSync(path.join(outputDir, 'mobile-answer.png'), (await win.webContents.capturePage()).toPNG());
     await win.webContents.executeJavaScript(`(async () => {
-      const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text);
-      button('ЭКГ').click();
+      const dataTab = [...document.querySelectorAll('nav[aria-label="Разделы учебного этапа"] button')]
+        .find(item => item.textContent.trim() === 'ЭКГ');
+      if (!dataTab) throw new Error('Нет вкладки ЭКГ учебного этапа');
+      dataTab.click();
       await new Promise(r=>setTimeout(r,250));
+      if (dataTab.getAttribute('aria-pressed') !== 'true' || !document.querySelector('[data-ecg-viewport]')?.getClientRects().length) {
+        throw new Error('Не открылась учебная ЭКГ после ответа');
+      }
       if(document.documentElement.scrollWidth>innerWidth+1) throw new Error('ЭКГ расширяет страницу');
     })()`);
     fs.writeFileSync(path.join(outputDir, 'mobile-ecg.png'), (await win.webContents.capturePage()).toPNG());
-    win.webContents.debugger.detach();
     results.mobile = '390 px: вкладки, прокрутка, группы отведений, касание калипера (1000 мс / 1 мВ), сохранение измерения при зуме и ответ проверены';
     await win.webContents.executeJavaScript(`(async () => {
       const wait = (ms = 130) => new Promise(resolve => setTimeout(resolve, ms));
@@ -469,7 +560,10 @@ app.whenReady().then(async () => {
       await click('К ответу');
       pick('posterior'); await wait();
       check(button('Зафиксировать ответ').disabled, 'Участок ЭКГ не отмечен');
-      await click('ЭКГ');
+      const dataTab = [...document.querySelectorAll('nav[aria-label="Разделы учебного этапа"] button')]
+        .find(item => item.textContent.trim() === 'ЭКГ');
+      check(dataTab, 'Нет вкладки ЭКГ учебного этапа');
+      dataTab.click(); await wait();
       await click('V1–V3');
       for (const lead of ['V1', 'V2', 'V3']) document.querySelector('button[aria-label="Отметить отведение ' + lead + '"]').click();
       await click('К ответу');
@@ -527,10 +621,11 @@ app.whenReady().then(async () => {
     })()`);
     await win.loadURL('http://localhost:5173/');
     await win.webContents.executeJavaScript(`(async () => {
+      const openWorkspace = ${openWorkspace.toString()};
       const wait = (ms = 220) => new Promise(resolve => setTimeout(resolve, ms));
       const button = label => [...document.querySelectorAll('button')].find(item => item.textContent.trim() === label);
       await wait();
-      button('Тренировка').click(); await wait();
+      await openWorkspace('Тренинг'); await wait();
       if (!document.body.innerText.includes('Верно 3 из 4')) throw new Error('Итог второго случая не восстановился');
       if (!document.body.innerText.includes('Отмеченные отведения · V1, V2, V3')) throw new Error('Не восстановились отметки на ЭКГ');
       const summary = [...document.querySelectorAll('summary')].find(item => item.textContent === 'КАГ · выбранная проекция');
@@ -541,6 +636,7 @@ app.whenReady().then(async () => {
       if (!document.body.innerText.includes('Этап 1 из 5')) throw new Error('Переключение случаев повредило первую попытку');
     })()`);
     results.posteriorTraining = 'На 390 px проверены отметки ЭКГ, ошибочный выбор дополнительных отведений, С-дуга, восстановление разбора и история первого случая';
+    win.webContents.debugger.detach();
     fs.writeFileSync(path.join(outputDir, 'result.json'), JSON.stringify({ ...results, errors }, null, 2));
     console.log(JSON.stringify({ outputDir, ...results, errors }));
     clearTimeout(timeout);

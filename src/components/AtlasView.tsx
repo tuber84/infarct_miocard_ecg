@@ -1,13 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   GitBranch,
   Heart,
-  HeartPulse,
-  Moon,
   RotateCcw,
   Sparkles,
-  Sun,
 } from 'lucide-react';
 import {
   CORONARY_CASES,
@@ -36,6 +33,7 @@ import { EcgPaper } from './EcgPaper';
 import { Heart3D } from './Heart3D';
 import { LeadCardsPanel } from './LeadCardsPanel';
 import { LiveMonitor } from './LiveMonitor';
+import { PhysiologyPanel } from './PhysiologyPanel';
 import { TimelineBar } from './TimelineBar';
 
 const STEMI_CASES: CaseId[] = [
@@ -101,13 +99,13 @@ export function AtlasView({
   isDark = false,
   activeTab,
   onTabChange,
-  onToggleTheme,
+  settingsButton,
 }: {
   initialCaseId: CaseId;
   isDark?: boolean;
   activeTab: AtlasSubTab;
   onTabChange: (tab: AtlasSubTab) => void;
-  onToggleTheme?: () => void;
+  settingsButton?: ReactNode;
 }) {
   const initialCase = CORONARY_CASES[initialCaseId];
   const [activeCaseId, setActiveCaseId] = useState<CaseId>(initialCaseId);
@@ -320,20 +318,21 @@ export function AtlasView({
       {/* Компактная верхняя шапка Атласа: сценарий + тип + быстрые чипы */}
       <header className="syngo-panel z-30 shrink-0 border-b shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
-          <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-red-700 text-white shadow-sm md:hidden">
+          <div className="flex w-full items-center gap-2 md:w-auto">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-red-700 text-white shadow-sm md:hidden">
               <Heart className="h-4 w-4" />
             </div>
             <div>
               <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base dark:text-slate-100">
-                КардиоАтлас ЭКГ ·{' '}
-                <span className="text-red-700 dark:text-red-400">ОКС: ИМпST / ИМбпST</span>
+                КардиоАтлас ЭКГ
+                {activeTab !== 'physiology' && <> · <span className="text-red-700 dark:text-red-400">ОКС: ИМпST / ИМбпST</span></>}
               </h1>
             </div>
+            {settingsButton}
           </div>
 
-          {/* Выбор клинического сценария, типа кровоснабжения и тема (на мобильном) */}
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* Выбор клинического сценария и типа кровоснабжения */}
+          <div className={activeTab === 'physiology' ? 'hidden' : 'flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2'}>
             <select
               value={manualMode ? 'custom' : activeCaseId}
               onChange={(e) => {
@@ -395,21 +394,6 @@ export function AtlasView({
                 Левый тип
               </button>
             </div>
-
-            {onToggleTheme && (
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label="Переключить тему"
-                className="syngo-btn inline-flex items-center p-1.5 md:hidden"
-              >
-                {isDark ? (
-                  <Sun className="h-3.5 w-3.5 text-amber-500" />
-                ) : (
-                  <Moon className="h-3.5 w-3.5 text-slate-700" />
-                )}
-              </button>
-            )}
           </div>
         </div>
 
@@ -816,53 +800,7 @@ export function AtlasView({
           </div>
         )}
 
-        {/* Резервная вкладка «Физиология» (на будущее) */}
-        {activeTab === 'physiology' && (
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
-            <div className="syngo-panel max-w-2xl rounded-md border p-5 shadow-sm">
-              <span className="syngo-tab">Физиология · Резерв</span>
-              <div className="mt-2 flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-red-700 text-white">
-                  <HeartPulse className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
-                    Электрофизиология сердца и генез ЭКГ
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Раздел зарезервирован для будущих интерактивных модулей.
-                  </p>
-                </div>
-              </div>
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                <div className="syngo-card p-3">
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    1. Проводящая система
-                  </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                    СА-узел, АВ-соединение, пучок Гиса, ножки и волокна Пуркинье в связке с волной возбуждения.
-                  </p>
-                </div>
-                <div className="syngo-card p-3">
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    2. Генез P–QRS–T
-                  </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                    Пошаговое разложение деполяризации предсердий, желудочков и реполяризации.
-                  </p>
-                </div>
-                <div className="syngo-card p-3">
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    3. Ишемический каскад
-                  </div>
-                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
-                    Трансмуральный и субэндокардиальный ток повреждения и формирование сдвига сегмента ST.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        {activeTab === 'physiology' && <PhysiologyPanel isDark={isDark} />}
       </main>
 
       {/* Закреплённый нижний док эволюции во времени + ЧКВ */}

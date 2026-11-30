@@ -5,14 +5,61 @@ interface CArmDiagramProps {
   angles: CArmAngles;
   dark?: boolean;
   compact?: boolean;
+  onAnglesChange?: (angles: Partial<CArmAngles>) => void;
 }
 
 const CArmDiagramComponent: React.FC<CArmDiagramProps> = ({
   angles,
   dark = false,
   compact = false,
+  onAnglesChange,
 }) => {
+  const dragRef = React.useRef<{ pointerId: number; startX: number; startAngle: number } | null>(null);
   const formatted = formatCArmAngles(angles);
+  const controls = (axis: 'laoDeg' | 'cranDeg') => {
+    if (!onAnglesChange) return {};
+    const min = axis === 'laoDeg' ? -60 : -45;
+    const max = axis === 'laoDeg' ? 90 : 45;
+    const value = Math.max(min, Math.min(max, angles[axis]));
+    const setValue = (next: number) => onAnglesChange({ [axis]: Math.max(min, Math.min(max, Math.round(next))) });
+    return {
+      role: 'slider',
+      tabIndex: 0,
+      'aria-label': axis === 'laoDeg' ? 'Поворот С-дуги RAO / LAO' : 'Наклон С-дуги CAU / CRA',
+      'aria-valuemin': min,
+      'aria-valuemax': max,
+      'aria-valuenow': value,
+      'aria-valuetext': axis === 'laoDeg' ? formatted.horiz : formatted.vert,
+      onPointerDown: (event: React.PointerEvent<SVGSVGElement>) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.focus();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startAngle: value };
+      },
+      onPointerMove: (event: React.PointerEvent<SVGSVGElement>) => {
+        const drag = dragRef.current;
+        if (drag?.pointerId !== event.pointerId) return;
+        const width = event.currentTarget.getBoundingClientRect().width;
+        if (width) setValue(drag.startAngle + (event.clientX - drag.startX) * (max - min) / width);
+      },
+      onPointerUp: (event: React.PointerEvent<SVGSVGElement>) => {
+        if (dragRef.current?.pointerId === event.pointerId) dragRef.current = null;
+      },
+      onPointerCancel: () => { dragRef.current = null; },
+      onLostPointerCapture: () => { dragRef.current = null; },
+      onKeyDown: (event: React.KeyboardEvent<SVGSVGElement>) => {
+        const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1
+          : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 0;
+        if (event.key === 'Home') setValue(min);
+        else if (event.key === 'End') setValue(max);
+        else if (step) setValue(value + step);
+        else return;
+        event.preventDefault();
+      },
+      style: { touchAction: 'none', cursor: 'ew-resize' },
+    };
+  };
   // Для аксиальной схемы ограничиваем визуальный поворот в пределах ±175°, чтобы не дёргалось
   const axialRot = angles.laoDeg;
   // Для сагиттальной схемы: Голова слева, Ноги справа -> CRA (+cranDeg) поворачивает детектор влево (-cranDeg)
@@ -46,7 +93,7 @@ const CArmDiagramComponent: React.FC<CArmDiagramProps> = ({
       <div className="grid grid-cols-2 gap-1.5">
         {/* Вид 1: Аксиальный (LAO / RAO) */}
         <div className="flex flex-col items-center">
-          <svg viewBox="0 0 100 92" className="h-[78px] w-full">
+          <svg viewBox="0 0 100 92" className="h-[78px] w-full rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400" {...controls('laoDeg')}>
             {/* Координатные линии */}
             <line
               x1="50"
@@ -144,7 +191,7 @@ const CArmDiagramComponent: React.FC<CArmDiagramProps> = ({
 
         {/* Вид 2: Сагиттальный (CRA / CAU) */}
         <div className="flex flex-col items-center">
-          <svg viewBox="0 0 100 92" className="h-[78px] w-full">
+          <svg viewBox="0 0 100 92" className="h-[78px] w-full rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-400" {...controls('cranDeg')}>
             <line
               x1="50"
               y1="6"
@@ -243,6 +290,8 @@ const CArmDiagramComponent: React.FC<CArmDiagramProps> = ({
           <span className={`text-[8.5px] ${textMuted}`}>Сбоку (CRA/CAU)</span>
         </div>
       </div>
+
+      {onAnglesChange && <p className={`mt-1 text-center text-[9px] ${textMuted}`}>Перетяните схему влево или вправо</p>}
 
       {/* Легенда детектор / трубка */}
       <div className={`mt-1 flex items-center justify-center gap-3 border-t pt-1 text-[9px] ${dark ? 'border-slate-700/80' : 'border-slate-100'} ${textMuted}`}>

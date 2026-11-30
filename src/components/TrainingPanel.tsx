@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FIRST_CLINICAL_CASE } from '../core/scenarios/firstCase';
 import { POSTERIOR_CLINICAL_CASE } from '../core/scenarios/posteriorCase';
 import { createAttempt, answerQuestion, advanceAttempt, getTrainingView, type TrainingAttempt } from '../core/scenarios/training';
@@ -51,6 +51,7 @@ interface TrainingPanelProps {
   panel?: TrainingSubPanel;
   onPanelChange?: (next: TrainingSubPanel, historyMode: 'push' | 'replace') => void;
   isDark?: boolean;
+  settingsButton?: ReactNode;
 }
 
 export function TrainingPanel(props: TrainingPanelProps) {
@@ -65,7 +66,7 @@ export function TrainingPanel(props: TrainingPanelProps) {
   }} />;
 }
 
-function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDark, scenario, onSelectScenario }: TrainingPanelProps & {
+function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDark, settingsButton, scenario, onSelectScenario }: TrainingPanelProps & {
   scenario: ClinicalCaseScenario;
   onSelectScenario: (scenario: ClinicalCaseScenario) => void;
 }) {
@@ -128,13 +129,16 @@ function TrainingCase({ onOpenAtlas, panel: controlledPanel, onPanelChange, isDa
   };
 
   return <div className="syngo-surface min-h-screen text-slate-900 transition-colors dark:text-slate-100"><main className="mx-auto max-w-[1400px] space-y-4 p-4 pb-12">
-    <nav aria-label="Клинические случаи" className="syngo-card inline-flex flex-wrap gap-1 p-1">
-      {cases.map(item => <button key={item.id} type="button" aria-pressed={scenario.id === item.id}
-        onClick={() => onSelectScenario(item)}
-        className={`min-h-[38px] px-3 py-1.5 text-sm font-bold ${scenario.id === item.id
-          ? 'syngo-btn-red'
-          : 'syngo-btn'}`}>{item.title}</button>)}
-    </nav>
+    <div className="flex items-start justify-between gap-2">
+      <nav aria-label="Клинические случаи" className="syngo-card inline-flex min-w-0 flex-wrap gap-1 p-1">
+        {cases.map(item => <button key={item.id} type="button" aria-pressed={scenario.id === item.id}
+          onClick={() => onSelectScenario(item)}
+          className={`min-h-[38px] px-3 py-1.5 text-sm font-bold ${scenario.id === item.id
+            ? 'syngo-btn-red'
+            : 'syngo-btn'}`}>{item.title}</button>)}
+      </nav>
+      {settingsButton}
+    </div>
     <header className="syngo-panel rounded-md border p-4 shadow-sm">
       <span className="syngo-tab">Клинический тренажёр · КР РФ, 2024</span>
       <h1 className="mt-1.5 text-2xl font-bold">{scenario.title}</h1>
