@@ -16,6 +16,12 @@ import { createDiaphragmGeometry } from '../presentation/diaphragm';
 import { createFluoroMaterial } from '../presentation/fluoroscopy';
 import { createStenosedLumen, getProximalRcaDistalMask, getStenosisAxis } from '../presentation/coronaryStenosis';
 import { createCoronaryStump } from '../presentation/coronaryStump';
+import {
+  buildRadialCatheterGeometries,
+  computeOstiaWorld,
+  type CatheterTargetBasin,
+  type OstiaWorldMap,
+} from '../presentation/radialCatheter';
 import React, {
   Component,
   Suspense,
@@ -365,6 +371,7 @@ interface HeartSceneProps extends Heart3DProps {
   labelMode: LabelMode;
   rentropGrade: RentropGrade;
   showFluoroLandmarks: boolean;
+  showCatheter: boolean;
   onLoaded: () => void;
 }
 
@@ -525,6 +532,7 @@ function HeartSceneContent({
   labelMode,
   rentropGrade,
   showFluoroLandmarks,
+  showCatheter,
   onLoaded,
 }: HeartSceneProps) {
   const [modelGroup, setModelGroup] = useState<THREE.Group | null>(null);
@@ -532,6 +540,10 @@ function HeartSceneContent({
   const [landmarksByDominance, setLandmarksByDominance] = useState<Record<Dominance, LandmarkWorldPos[]>>({
     right: [],
     left: [],
+  });
+  const [ostiaByDominance, setOstiaByDominance] = useState<Record<Dominance, OstiaWorldMap | null>>({
+    right: null,
+    left: null,
   });
   const [hoveredCase, setHoveredCase] = useState<CaseId | null>(null);
   const thrombusRef = useRef<THREE.Mesh>(null);
@@ -729,6 +741,8 @@ function HeartSceneContent({
 
         const rightLandmarks = computeLandmarksForDominance('right', rightMeshes, normScale);
         const leftLandmarks = computeLandmarksForDominance('left', leftMeshes, normScale);
+        const rightOstia = computeOstiaWorld('right', rightMeshes);
+        const leftOstia = computeOstiaWorld('left', leftMeshes);
 
         loadedWrapper = wrapper;
         loadedFluoro = fluoro;
@@ -739,6 +753,7 @@ function HeartSceneContent({
         arteryInLcaByDominanceRef.current = { right: rightInLca, left: leftInLca };
 
         setLandmarksByDominance({ right: rightLandmarks, left: leftLandmarks });
+        setOstiaByDominance({ right: rightOstia, left: leftOstia });
         setModelGroup(wrapper);
         setFluoroGroup(fluoro);
         onLoadedRef.current();
@@ -976,6 +991,38 @@ function HeartSceneContent({
     }
   });
 
+  const isCulpritInLca =
+    !culprit ||
+    isLeftCoronarySegment(culprit) ||
+    ((activeCaseId === 'posterior' || activeCaseId === 'pda' || activeCaseId === 'nstemi_inf') &&
+      dominance === 'left');
+
+  const catheterBasin: CatheterTargetBasin =
+    angioSystem === 'RCA'
+      ? 'RCA'
+      : angioSystem === 'LCA'
+        ? 'LCA'
+        : exercise && !exercise.revealed
+          ? 'LCA'
+          : isCulpritInLca
+            ? 'LCA'
+            : 'RCA';
+
+  const activeOstia = ostiaByDominance[dominance];
+  const catheterGeometries = useMemo(() => {
+    if (viewMode !== 'angio' || !showCatheter || !activeOstia) return null;
+    return buildRadialCatheterGeometries(activeOstia, catheterBasin);
+  }, [viewMode, showCatheter, activeOstia, catheterBasin]);
+
+  useEffect(() => {
+    return () => {
+      if (catheterGeometries) {
+        catheterGeometries.shaftGeometry.dispose();
+        catheterGeometries.tipGeometry.dispose();
+      }
+    };
+  }, [catheterGeometries]);
+
   if (!modelGroup) return null;
 
   const landmarkDefs = getHeartLandmarks(dominance);
@@ -988,6 +1035,17 @@ function HeartSceneContent({
 
       {viewMode === 'angio' && showFluoroLandmarks && fluoroGroup && (
         <primitive object={fluoroGroup} />
+      )}
+
+      {viewMode === 'angio' && showCatheter && catheterGeometries && (
+        <group>
+          <mesh geometry={catheterGeometries.shaftGeometry} renderOrder={3}>
+            <meshBasicMaterial color="#232936" transparent opacity={0.82} depthWrite={false} />
+          </mesh>
+          <mesh geometry={catheterGeometries.tipGeometry} renderOrder={3}>
+            <meshBasicMaterial color="#090c12" transparent opacity={0.95} depthWrite={false} />
+          </mesh>
+        </group>
       )}
 
       {activeLandmarks.map((lm) => {
@@ -1482,6 +1540,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   const [labelMode, setLabelMode] = useState<LabelMode>('active');
   const [rentropGrade, setRentropGrade] = useState<RentropGrade>(0);
   const [showFluoroLandmarks, setShowFluoroLandmarks] = useState(true);
+  const [showCatheter, setShowCatheter] = useState(true);
   const cycleLabelMode = useCallback(() => {
     setLabelMode((prev) =>
       prev === 'active' ? 'off' : prev === 'off' ? 'all' : 'active'
@@ -2011,6 +2070,14 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               >
                 Ориентиры
               </button>
+              <button
+                type="button"
+                onClick={() => setShowCatheter((v) => !v)}
+                title="Диагностический катетер в устье коронарной артерии (правый трансрадиальный доступ, RRA)"
+                className={syngoToggleBtn(showCatheter)}
+              >
+                Катетер
+              </button>
               {!exercise && activeLesionType === 'occlusion' && !props.reperfused && (
                 <button
                   type="button"
@@ -2264,6 +2331,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 labelMode={labelMode}
                 rentropGrade={rentropGrade}
                 showFluoroLandmarks={showFluoroLandmarks}
+                showCatheter={showCatheter}
                 onLoaded={handleLoaded}
                 targetAngles={targetAngles}
                 commandNonce={commandNonce}
