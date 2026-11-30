@@ -86,7 +86,8 @@ export function buildRadialCatheterCurve(
     const pRootSweep = rootCenter.clone().add(new THREE.Vector3(-0.14, -0.02, 0.08));
     const pPreOstium = entryWorld
       .clone()
-      .add(new THREE.Vector3(-0.18, -0.06, 0.02));
+      .addScaledVector(axisWorld, -0.20)
+      .add(new THREE.Vector3(0, -0.04, 0));
     const pOstium = entryWorld.clone();
     const pTip = entryWorld.clone().addScaledVector(axisWorld, 0.075);
 

@@ -38,7 +38,7 @@ export const AngioEcgOverlay: React.FC<AngioEcgOverlayProps> = ({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(700);
-  const height = 54;
+  const height = width < 420 ? 38 : 54;
 
   // Отслеживаем ширину контейнера для непрерывной адаптивной развертки
   useEffect(() => {
@@ -232,7 +232,7 @@ export const AngioEcgOverlay: React.FC<AngioEcgOverlayProps> = ({
       className="pointer-events-none absolute bottom-4 left-4 right-4 z-30 mx-auto max-w-5xl"
     >
       {/* Прозрачная информационная строка без фона (чистое OSD с контрастной тенью) */}
-      <div className="flex items-center justify-between gap-2 pb-1 text-xs text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)]">
+      <div className="flex items-center justify-between gap-1.5 pb-0.5 text-[10px] text-white [text-shadow:0_1px_3px_rgba(0,0,0,0.95)] sm:gap-2 sm:pb-1 sm:text-xs">
         <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 sm:gap-2">
           {/* Селектор отведения */}
           <div className="flex items-center gap-1">

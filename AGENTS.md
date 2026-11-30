@@ -31,7 +31,13 @@
 
 ## 2. Архитектура и поток данных
 
-Вся синхронизация сосредоточена в едином источнике истины: верхнеуровневая маршрутизация режимов (`Атлас` / `Тренировка`, синхронизация с `window.history` и ленивый `React.lazy`) находится в `src/App.tsx`, а состояние атласа сосредоточено в `src/components/AtlasView.tsx`.
+Вся синхронизация сосредоточена в едином источнике истины: верхнеуровневая маршрутизация режимов (`Атлас` / `Тренировка`, переключение 6 разделов рабочей станции syngo, синхронизация с `window.history` и ленивый `React.lazy`) находится в `src/App.tsx`, а состояние атласа сосредоточено в `src/components/AtlasView.tsx`.
+
+Интерфейс спроектирован как **однооконная рабочая станция (`100dvh`)** без вертикального скролла страницы:
+- На десктопе (`>= 768px`) используется фиксированный левый рейл шириной `84px` в стиле Siemens syngo с шестью разделами: `Локализатор` (`localizer`), `С-дуга` (`cathlab`), `ЭКГ` (`ecg`), `Разбор` (`insights`), `Физиология (резерв)` (`physiology`), `Тренировка` (`training`).
+- На мобильных устройствах (`< 768px`) навигация переключается на эргономичный нижний таб-бар с безопасными отступами (`safe-area-inset-bottom`).
+- 3D-компонент `Heart3D.tsx` монтируется единожды и сохраняется между вкладками `Локализатор` и `С-дуга` (управляется через `fillContainer`, `externalViewMode` и `externalVisible`), что исключает сброс WebGL-контекста и повторную загрузку тяжелых GLB-ассетов.
+- Нижний док-бар `TimelineBar.tsx` (`dock=true`) постоянно доступен внизу вкладок атласа, обеспечивая моментальную смену стадий инфаркта во времени (`timeline`) и состояния ЧКВ (`reperfused`).
 
 Целевые границы модулей описаны в `docs/ARCHITECTURE_ROADMAP.md`: медицинские данные, генератор и учебная логика отделены от React и платформенных адаптеров (`src/core/` и `src/platform/`). Новые расчёты не должны зависеть от DOM/Electron/Capacitor; медицинские условия случая отделяются от координат 3D-маркеров. Прототипы для Android (Capacitor 8) и iPhone (офлайн-PWA) уже подготовлены и ожидают проверки на физических устройствах.
 
@@ -57,7 +63,7 @@
 ```
 
 Вторым сквозным параметром является динамика во времени:
-- `timeline` (`0..1`) + `reperfused` (`boolean`) → `computeStageModifiers(timeline, reperfused)` → передаётся во все визуализаторы ЭКГ, в `TimelineBar.tsx` (с учётом `category` и `lesionType`) и в `Heart3D.tsx`.
+- `timeline` (`0..1`) + `reperfused` (`boolean`) → `computeStageModifiers(timeline, reperfused)` → передаётся во все визуализаторы ЭКГ, в док-панель `TimelineBar.tsx` (с учётом `category` и `lesionType`) и в `Heart3D.tsx`.
 
 ---
 
@@ -70,7 +76,8 @@
 | Изменить стадии времени или эффект ЧКВ (TIMI 3) | `src/core/ecg/ecgEngine.ts` (`STAGE_PRESETS`, `NSTEMI_STAGE_SUMMARIES`, `DE_WINTER_STAGE_SUMMARIES`, `NATURAL_KEYFRAMES`, `REPERFUSED_KEYFRAMES`, `computeStageModifiers`), `src/components/TimelineBar.tsx` |
 | Добавить отведения / поменять сетку бумаги, печать, «Было/Стало» или калипер | `src/components/EcgPaper.tsx`, `src/utils/ecgPaperRender.ts`, `src/components/CabreraCircle.tsx`, `src/index.css`, `src/core/ecg/ecgEngine.ts` (`NORMAL_LEAD_BASE`, `computeFrontalVectors`) |
 | Артефакты ЭКГ / текстура бумаги | `src/core/ecg/artifacts.ts`, `src/utils/ecgPaperTexture.ts`, `src/components/EcgPaper.tsx` |
-| Изменить 3D-проекции КАГ, ПКМ-панорамирование, коллатерали Rentrop, катетер, ориентиры или подписи | `src/data/angiographyProjections.ts`, `src/utils/cArmMath.ts`, `src/components/CArmDiagram.tsx`, `src/components/Heart3D.tsx` (`ArteryLabel`, `HeartSceneContent`, `CameraRig`, `LabelMode`), `src/presentation/segmentedHeart.ts`, `src/presentation/arteryLabels.ts`, `src/presentation/radialCatheter.ts` |
+| Изменить 3D-проекции КАГ, ПКМ-панорамирование, коллатерали Rentrop, катетер, ориентиры или подписи | `src/data/angiographyProjections.ts`, `src/utils/cArmMath.ts`, `src/components/CArmDiagram.tsx`, `src/components/Heart3D.tsx` (`ArteryLabel`, `HeartSceneContent`, `CameraRig`, `LabelMode`), `src/presentation/segmentedHeart.ts`, `src/presentation/arteryLabels.ts`, `src/presentation/radialCatheter.ts`, `src/presentation/heartAnatomicalPose.ts` |
+| Изменить анатомическую ориентацию сердца в грудной клетке | `src/presentation/heartAnatomicalPose.ts`, `scripts/test-heart-model.cjs` |
 | Заменить 3D-модель сердца (напр., `.glb` из Houdini) | `public/models/heart/`, `src/components/Heart3D.tsx` (см. `docs/3D_MODEL.md`) |
 | Настроить светлую / тёмную тему или стиль Siemens syngo | `tailwind.config.js` (`darkMode: 'class'`), `index.html` (скрипт до рендера), `src/platform/theme.ts`, `src/App.tsx`, `src/index.css` (`.syngo-*`), а также проп `isDark` в `Heart3D.tsx`, `AhaBullseye.tsx`, `CabreraCircle.tsx` и `TrainingPanel.tsx` |
 | Обновить сборку Windows `.exe` (Electron) | `electron/main.cjs`, `package.json` (`build`, `scripts`), `build/icon.ico` (см. `docs/DESKTOP_BUILD.md`) |
@@ -83,9 +90,11 @@
 - **Никогда** не вызывайте `useMemo` / `useEffect` / `useState` внутри функций-рендереров (например, `renderCard`), которые вызываются разное количество раз при раскрытии/сворачивании секции `Доп. отведения (V3R–V4R, V7–V9)`.
 - Каждая карточка отведения **должна** оставаться отдельным компонентом (`<LeadCard />`). Нарушение этого правила уже вызывало падение React (`Rendered more hooks than during the previous render`) при переключении с `lad_prox` на `rca_prox`.
 
-### B. Загрузка `heart_segmented.glb` и `heart_artery_left_type.glb` (`Heart3D.tsx`)
+### B. Загрузка `heart_segmented.glb`, анатомическая ориентация и жизненный цикл (`Heart3D.tsx`)
 - Текущие модели — `public/models/heart/heart_segmented.glb` (правый тип: `heart_body` + 13 артерий, 90 234 треугольника) и `public/models/heart/heart_artery_left_type.glb` (левый тип: 13 артерий, 38 974 треугольника). `GLTFLoader` загружает оба файла один раз через `${import.meta.env.BASE_URL}models/heart/...`; цвета сохранены в `COLOR_0`. Старые `heart_optimized.glb` и `heart_diffuse.webp` — архивные ассеты.
+- Анатомическая ориентация в средостении задаётся через `src/presentation/heartAnatomicalPose.ts` (`createAnatomicalHeartPoseGroup`): эйлеровы углы `[-20°, +8°, +14°]` наклоняют верхушку влево-вниз-вперёд в сердечную вырезку левого лёгкого (`lungs.glb`). Это обеспечивает физиологический кардиоторакальный индекс (CTR ~ 0.43) и достоверное раскрытие бифуркации ствола ЛКА в «паучьей» проекции («Spider view» — LAO 45° · CAU 30°).
 - Сердце, артерии левого типа, лёгкие и позвоночник совмещены в GLB. При загрузке к ним применяется общий масштаб и сдвиг по границам правой модели сердца. Преобразования корневых узлов GLB учитываются при размещении геометрии и маркеров.
+- **Жизненный цикл WebGL-сцены:** `Heart3D.tsx` в `AtlasView.tsx` монтируется один раз и не размонтируется при переключении между разделами «Локализатор» и «С-дуга». Управление режимом сцены происходит через пропсы `fillContainer`, `externalViewMode` и `externalVisible`, что исключает повторную инициализацию шейдеров, фризы интерфейса и утечки видеопамяти.
 - **Не передавать изменяемые при вращении камеры значения, например `liveAngles`, в `<HeartCanvasViewport>`**; стабилизировать `onLoaded` через ref, чтобы поворот С-дуги не перезапускал загрузку или ререндер Canvas.
 
 ### C. Координаты модели и маркеры

@@ -3,8 +3,11 @@ import {
   AlertCircle,
   GitBranch,
   Heart,
+  HeartPulse,
+  Moon,
   RotateCcw,
   Sparkles,
+  Sun,
 } from 'lucide-react';
 import {
   CORONARY_CASES,
@@ -91,13 +94,20 @@ const CHIP_LABELS: Partial<Record<CaseId, string>> = {
 };
 
 type AtlasGroupTab = 'stemi' | 'nstemi' | 'mimic';
+export type AtlasSubTab = 'localizer' | 'cathlab' | 'ecg' | 'insights' | 'physiology';
 
 export function AtlasView({
   initialCaseId,
   isDark = false,
+  activeTab,
+  onTabChange,
+  onToggleTheme,
 }: {
   initialCaseId: CaseId;
   isDark?: boolean;
+  activeTab: AtlasSubTab;
+  onTabChange: (tab: AtlasSubTab) => void;
+  onToggleTheme?: () => void;
 }) {
   const initialCase = CORONARY_CASES[initialCaseId];
   const [activeCaseId, setActiveCaseId] = useState<CaseId>(initialCaseId);
@@ -306,34 +316,31 @@ export function AtlasView({
   const isStaticNormalOrBenign = !isPathological && !isMimic;
 
   return (
-    <div className="syngo-surface min-h-screen text-slate-900 transition-colors dark:text-slate-100">
-      {/* Верхняя шапка */}
-      <header className="syngo-panel z-30 border-b shadow-sm md:sticky md:top-0">
-        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-red-700 text-white shadow-sm">
-              <Heart className="h-5 w-5" />
+    <div className="syngo-surface flex h-full min-h-0 flex-col overflow-hidden text-slate-900 transition-colors dark:text-slate-100">
+      {/* Компактная верхняя шапка Атласа: сценарий + тип + быстрые чипы */}
+      <header className="syngo-panel z-30 shrink-0 border-b shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-red-700 text-white shadow-sm md:hidden">
+              <Heart className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-base font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+              <h1 className="text-sm font-extrabold tracking-tight text-slate-900 sm:text-base dark:text-slate-100">
                 КардиоАтлас ЭКГ ·{' '}
                 <span className="text-red-700 dark:text-red-400">ОКС: ИМпST / ИМбпST</span>
               </h1>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Связь «сосуд ↔ ЭКГ» · Учебная динамика · Клинические рекомендации РФ, 2024
-              </p>
             </div>
           </div>
 
-          {/* Выбор клинического сценария и типа кровоснабжения */}
-          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2.5">
+          {/* Выбор клинического сценария, типа кровоснабжения и тема (на мобильном) */}
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
             <select
               value={manualMode ? 'custom' : activeCaseId}
               onChange={(e) => {
                 const val = e.target.value;
                 if (val !== 'custom') handleSelectCase(val as CaseId);
               }}
-              className="syngo-select min-w-0 max-w-full px-2.5 py-1.5 text-xs font-semibold focus:outline-none"
+              className="syngo-select min-w-0 max-w-full px-2 py-1 text-xs font-semibold focus:outline-none"
             >
               {manualMode && (
                 <option value="custom">Ручной подбор по отведениям</option>
@@ -364,9 +371,8 @@ export function AtlasView({
               </optgroup>
             </select>
 
-            {/* Переключатель правого/левого типа кровоснабжения */}
-            <div className="syngo-card flex items-center gap-1 p-0.5 text-xs">
-              <span className="hidden items-center gap-1 pl-2 pr-1 text-[11px] font-semibold text-slate-600 sm:flex dark:text-slate-300">
+            <div className="syngo-card flex items-center gap-0.5 p-0.5 text-xs">
+              <span className="hidden items-center gap-1 pl-1.5 pr-1 text-[10.5px] font-semibold text-slate-600 lg:flex dark:text-slate-300">
                 <GitBranch className="h-3 w-3" />
                 Тип:
               </span>
@@ -389,108 +395,133 @@ export function AtlasView({
                 Левый тип
               </button>
             </div>
+
+            {onToggleTheme && (
+              <button
+                type="button"
+                onClick={onToggleTheme}
+                aria-label="Переключить тему"
+                className="syngo-btn inline-flex items-center p-1.5 md:hidden"
+              >
+                {isDark ? (
+                  <Sun className="h-3.5 w-3.5 text-amber-500" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5 text-slate-700" />
+                )}
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Тонкая полоса выбора группы ОКС и чипов сценариев */}
+        {activeTab !== 'physiology' && (
+          <div className={`${activeTab === 'cathlab' ? 'hidden md:flex' : 'flex'} items-center justify-between gap-2 overflow-x-auto border-t border-slate-300/60 px-3 py-1 dark:border-slate-700/70`}>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <div className="syngo-card flex shrink-0 gap-0.5 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredGroup('stemi');
+                    if (activeTabGroup !== 'stemi' || effectiveCaseId === 'normal' || manualMode) {
+                      handleSelectCase(STEMI_CASES[0]);
+                    }
+                  }}
+                  className={`px-2.5 py-0.5 font-bold ${
+                    activeTabGroup === 'stemi' && effectiveCaseId !== 'normal'
+                      ? 'syngo-btn-red'
+                      : 'syngo-btn'
+                  }`}
+                >
+                  ИМпST (STEMI)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredGroup('nstemi');
+                    if (activeTabGroup !== 'nstemi' || effectiveCaseId === 'normal' || manualMode) {
+                      handleSelectCase(NSTEMI_CASES[0]);
+                    }
+                  }}
+                  className={`px-2.5 py-0.5 font-bold ${
+                    activeTabGroup === 'nstemi' && effectiveCaseId !== 'normal'
+                      ? 'syngo-btn-amber'
+                      : 'syngo-btn'
+                  }`}
+                >
+                  ОКСбпST / паттерны
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreferredGroup('mimic');
+                    if (activeTabGroup !== 'mimic' || effectiveCaseId === 'normal' || manualMode) {
+                      handleSelectCase(MIMIC_CASES[0]);
+                    }
+                  }}
+                  className={`px-2.5 py-0.5 font-bold ${
+                    activeTabGroup === 'mimic' && effectiveCaseId !== 'normal'
+                      ? 'syngo-btn-blue'
+                      : 'syngo-btn'
+                  }`}
+                >
+                  Блокады / мимики
+                </button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                {groupCases.map((id) => {
+                  const isSel = !manualMode && activeCaseId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleSelectCase(id)}
+                      className={`px-2 py-0.5 text-[11px] font-bold ${
+                        isSel
+                          ? activeTabGroup === 'mimic'
+                            ? id === 'lbbb_sgarbossa'
+                              ? 'syngo-btn-red'
+                              : 'syngo-btn-blue'
+                            : activeTabGroup === 'nstemi'
+                              ? 'syngo-btn-amber'
+                              : 'syngo-btn-red'
+                          : 'syngo-btn'
+                      }`}
+                    >
+                      {CHIP_LABELS[id] ?? getAtlasScenario(id).title.split('(')[0].trim()}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => handleSelectCase('normal')}
+              className={`shrink-0 px-2.5 py-0.5 text-[11px] font-bold ${
+                !manualMode && activeCaseId === 'normal' ? 'syngo-btn-green' : 'syngo-btn'
+              }`}
+            >
+              Норма
+            </button>
+          </div>
+        )}
       </header>
 
-      {/* Основной контейнер */}
-      <main className="mx-auto max-w-[1600px] space-y-4 p-3 sm:p-4">
-        {/* Компактная панель выбора типа ОКС (ИМпST / ИМбпST) и сценариев */}
-        <section className="syngo-panel flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 shadow-sm transition-colors">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="syngo-card flex flex-wrap gap-0.5 p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => {
-                  setPreferredGroup('stemi');
-                  if (activeTabGroup !== 'stemi' || effectiveCaseId === 'normal' || manualMode) {
-                    handleSelectCase(STEMI_CASES[0]);
-                  }
-                }}
-                className={`px-3 py-1 font-bold ${
-                  activeTabGroup === 'stemi' && effectiveCaseId !== 'normal'
-                    ? 'syngo-btn-red'
-                    : 'syngo-btn'
-                }`}
-              >
-                ИМпST (STEMI)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreferredGroup('nstemi');
-                  if (activeTabGroup !== 'nstemi' || effectiveCaseId === 'normal' || manualMode) {
-                    handleSelectCase(NSTEMI_CASES[0]);
-                  }
-                }}
-                className={`px-3 py-1 font-bold ${
-                  activeTabGroup === 'nstemi' && effectiveCaseId !== 'normal'
-                    ? 'syngo-btn-amber'
-                    : 'syngo-btn'
-                }`}
-              >
-                ОКСбпST / паттерны
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreferredGroup('mimic');
-                  if (activeTabGroup !== 'mimic' || effectiveCaseId === 'normal' || manualMode) {
-                    handleSelectCase(MIMIC_CASES[0]);
-                  }
-                }}
-                className={`px-3 py-1 font-bold ${
-                  activeTabGroup === 'mimic' && effectiveCaseId !== 'normal'
-                    ? 'syngo-btn-blue'
-                    : 'syngo-btn'
-                }`}
-              >
-                Блокады / мимики
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              {groupCases.map((id) => {
-                const isSel = !manualMode && activeCaseId === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => handleSelectCase(id)}
-                    className={`px-2.5 py-1 text-[11.5px] font-bold ${
-                      isSel
-                        ? activeTabGroup === 'mimic'
-                          ? id === 'lbbb_sgarbossa'
-                            ? 'syngo-btn-red'
-                            : 'syngo-btn-blue'
-                          : activeTabGroup === 'nstemi'
-                            ? 'syngo-btn-amber'
-                            : 'syngo-btn-red'
-                        : 'syngo-btn'
-                    }`}
-                  >
-                    {CHIP_LABELS[id] ?? getAtlasScenario(id).title.split('(')[0].trim()}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => handleSelectCase('normal')}
-            className={`px-2.5 py-1 text-[11.5px] font-bold ${
-              !manualMode && activeCaseId === 'normal' ? 'syngo-btn-green' : 'syngo-btn'
-            }`}
-          >
-            Норма
-          </button>
-        </section>
-
-        {/* Верхний рабочий блок: Карта отведений | 3D Сердце | Инфаркт-связанная артерия + Bullseye */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Левая панель: Отведения */}
-          <div className="lg:col-span-4 xl:col-span-3">
+      {/* Рабочая область в одном окне */}
+      <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Вкладки Локализатор и С-дуга (КАГ) разделяют один постоянный экземпляр Heart3D */}
+        <div
+          className={
+            activeTab === 'localizer'
+              ? 'grid min-h-0 flex-1 grid-cols-1 gap-3 overflow-y-auto p-2.5 lg:grid-cols-12 lg:overflow-hidden lg:p-3'
+              : activeTab === 'cathlab'
+                ? 'flex min-h-0 flex-1 flex-col p-2 sm:p-2.5'
+                : 'hidden'
+          }
+        >
+          {/* Левая панель: Отведения (только в Локализаторе) */}
+          <div className={activeTab === 'localizer' ? 'min-w-0 lg:col-span-4 lg:h-full lg:overflow-y-auto xl:col-span-3' : 'hidden'}>
             <LeadCardsPanel
               leadProfiles={effectiveLeadProfiles}
               stageMods={stageMods}
@@ -503,28 +534,51 @@ export function AtlasView({
             />
           </div>
 
-          {/* Центр: 3D-сердце */}
-          <div className="min-h-[430px] lg:col-span-8 xl:col-span-5">
-            {manualMode && <p className="mb-2 text-xs text-slate-600 dark:text-slate-400">{hasManualHypothesis ? 'Анатомия похожего учебного примера; ИСА и TIMI по разметке не подтверждены.' : 'Анатомия по текущей разметке не определена.'}</p>}
-            {hasManualHypothesis ? <Heart3D
-              activeCaseId={effectiveCaseId}
-              onSelectCase={handleSelectCase}
-              timeline={timeline}
-              reperfused={reperfused}
-              dominance={dominance}
-              isDark={isDark}
-              ecgContext={{
-                leadProfiles: effectiveLeadProfiles,
-                stageMods,
-                heartRate,
-                options: ecgOptions,
-                preferredLead: defaultMonitorLead,
-              }}
-            /> : <div className="syngo-panel flex min-h-[380px] items-center justify-center rounded-md border p-8 text-center text-sm text-slate-600 dark:text-slate-300">Оцените полную ЭКГ и связанные изменения в отведениях. Выберите готовый сценарий сверху, чтобы изучить его анатомию.</div>}
+          {/* Центр: 3D-сердце / КАГ (не размонтируется при переключении вкладок!) */}
+          <div
+            className={
+              activeTab === 'localizer'
+                ? 'min-w-0 min-h-[400px] lg:col-span-4 lg:flex lg:h-full lg:min-h-0 lg:flex-col xl:col-span-5'
+                : 'flex min-h-0 flex-1 flex-col'
+            }
+          >
+            {manualMode && activeTab === 'localizer' && (
+              <p className="mb-1.5 shrink-0 text-xs text-slate-600 dark:text-slate-400">
+                {hasManualHypothesis
+                  ? 'Анатомия похожего учебного примера; ИСА и TIMI по разметке не подтверждены.'
+                  : 'Анатомия по текущей разметке не определена.'}
+              </p>
+            )}
+            {hasManualHypothesis ? (
+              <Heart3D
+                activeCaseId={effectiveCaseId}
+                onSelectCase={handleSelectCase}
+                timeline={timeline}
+                reperfused={reperfused}
+                dominance={dominance}
+                isDark={isDark}
+                externalVisible={activeTab === 'localizer' || activeTab === 'cathlab'}
+                externalViewMode={activeTab === 'cathlab' ? 'angio' : activeTab === 'localizer' ? 'anatomy' : undefined}
+                embeddedSidebar={activeTab === 'cathlab'}
+                fillContainer
+                onRequestViewMode={(nextMode) => onTabChange(nextMode === 'angio' ? 'cathlab' : 'localizer')}
+                ecgContext={{
+                  leadProfiles: effectiveLeadProfiles,
+                  stageMods,
+                  heartRate,
+                  options: ecgOptions,
+                  preferredLead: defaultMonitorLead,
+                }}
+              />
+            ) : (
+              <div className="syngo-panel flex min-h-[340px] flex-1 items-center justify-center rounded-md border p-8 text-center text-sm text-slate-600 dark:text-slate-300">
+                Оцените полную ЭКГ и связанные изменения в отведениях. Выберите готовый сценарий сверху, чтобы изучить его анатомию.
+              </div>
+            )}
           </div>
 
-          {/* Правая панель: Диагноз ИСА + Бычий глаз AHA */}
-          <div className="flex flex-col gap-4 lg:col-span-12 xl:col-span-4">
+          {/* Правая панель: Диагноз ИСА + Бычий глаз AHA + Круг Кабрера (только в Локализаторе) */}
+          <div className={activeTab === 'localizer' ? 'flex min-w-0 flex-col gap-3 lg:col-span-4 lg:h-full lg:overflow-y-auto xl:col-span-4' : 'hidden'}>
             {/* Карточка вероятной ИСА */}
             <div
               className={`syngo-panel rounded-md border border-l-4 p-3.5 shadow-sm transition-colors ${
@@ -691,8 +745,130 @@ export function AtlasView({
           </div>
         </div>
 
-        {/* Шкала эволюции инфаркта во времени + ветка ЧКВ */}
+        {/* Вкладка «ЭКГ и Монитор» */}
+        {activeTab === 'ecg' && (
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-2.5 sm:p-3">
+            <LiveMonitor
+              leadProfiles={effectiveLeadProfiles}
+              stageMods={stageMods}
+              heartRate={heartRate}
+              reperfused={reperfused}
+              options={ecgOptions}
+              onToggleAivr={handleToggleAivr}
+              onChangeRhythmDisorder={handleChangeRhythmDisorder}
+              defaultLead={defaultMonitorLead}
+            />
+
+            <EcgPaper
+              activeCaseId={effectiveCaseId}
+              leadProfiles={effectiveLeadProfiles}
+              stageMods={stageMods}
+              heartRate={heartRate}
+              onChangeHeartRate={setHeartRate}
+              options={ecgOptions}
+              onToggleArtifacts={handleToggleArtifacts}
+              showExtraRow={showExtraRow}
+              onToggleExtraRow={handleToggleExtraRow}
+              snapshotLabel={snapshotLabel}
+              comparisonContext={comparisonContext}
+              exportMeta={exportMeta}
+            />
+          </div>
+        )}
+
+        {/* Вкладка «Разбор и КР» */}
+        {activeTab === 'insights' && (
+          <div className="min-h-0 flex-1 overflow-y-auto p-2.5 sm:p-3">
+            <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+              <div className="flex flex-col gap-3 xl:col-span-4">
+                {hasManualHypothesis && (
+                  <AhaBullseye
+                    ahaSegments={resolvedCase.ahaSegments}
+                    rvInvolved={resolvedCase.rvInvolved}
+                    reciprocalSegments={resolvedCase.reciprocalSegments}
+                    dominance={dominance}
+                    reperfused={reperfused}
+                    timeline={timeline}
+                    activeCaseId={effectiveCaseId}
+                    lesionType={resolvedCase.caseData.lesionType}
+                    isDark={isDark}
+                  />
+                )}
+                <CabreraCircle analysis={frontalVectors} isDark={isDark} />
+              </div>
+              <div className="xl:col-span-8">
+                {hasManualHypothesis ? (
+                  <ClinicalInsights
+                    caseId={effectiveCaseId}
+                    manualMode={manualMode}
+                    arteryName={resolvedCase.arteryName}
+                    segmentLabel={resolvedCase.segmentLabel}
+                    territoryName={resolvedCase.territoryName}
+                    insights={resolvedCase.caseData.clinicalInsights}
+                  />
+                ) : (
+                  <div className="syngo-panel rounded-md border p-6 text-sm text-slate-600 dark:text-slate-300">
+                    Выберите готовый сценарий сверху или отметьте характерную комбинацию отведений, чтобы открыть клинический разбор и тактику по рекомендациям РФ 2024.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Резервная вкладка «Физиология» (на будущее) */}
+        {activeTab === 'physiology' && (
+          <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-4">
+            <div className="syngo-panel max-w-2xl rounded-md border p-5 shadow-sm">
+              <span className="syngo-tab">Физиология · Резерв</span>
+              <div className="mt-2 flex items-center gap-2.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-red-700 text-white">
+                  <HeartPulse className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-900 dark:text-slate-100">
+                    Электрофизиология сердца и генез ЭКГ
+                  </h2>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    Раздел зарезервирован для будущих интерактивных модулей.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <div className="syngo-card p-3">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    1. Проводящая система
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    СА-узел, АВ-соединение, пучок Гиса, ножки и волокна Пуркинье в связке с волной возбуждения.
+                  </p>
+                </div>
+                <div className="syngo-card p-3">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    2. Генез P–QRS–T
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    Пошаговое разложение деполяризации предсердий, желудочков и реполяризации.
+                  </p>
+                </div>
+                <div className="syngo-card p-3">
+                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                    3. Ишемический каскад
+                  </div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                    Трансмуральный и субэндокардиальный ток повреждения и формирование сдвига сегмента ST.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Закреплённый нижний док эволюции во времени + ЧКВ */}
+      {activeTab !== 'physiology' && (
         <TimelineBar
+          dock
           caseId={effectiveCaseId}
           timeline={timeline}
           onChangeTimeline={setTimeline}
@@ -702,45 +878,7 @@ export function AtlasView({
           category={resolvedCase.caseData.category}
           lesionType={resolvedCase.caseData.lesionType}
         />
-
-        {/* Живой кардиомонитор */}
-        <LiveMonitor
-          leadProfiles={effectiveLeadProfiles}
-          stageMods={stageMods}
-          heartRate={heartRate}
-          reperfused={reperfused}
-          options={ecgOptions}
-          onToggleAivr={handleToggleAivr}
-          onChangeRhythmDisorder={handleChangeRhythmDisorder}
-          defaultLead={defaultMonitorLead}
-        />
-
-        {/* 12-канальная ЭКГ-плёнка с миллиметровой бумагой и калипером */}
-        <EcgPaper
-          activeCaseId={effectiveCaseId}
-          leadProfiles={effectiveLeadProfiles}
-          stageMods={stageMods}
-          heartRate={heartRate}
-          onChangeHeartRate={setHeartRate}
-          options={ecgOptions}
-          onToggleArtifacts={handleToggleArtifacts}
-          showExtraRow={showExtraRow}
-          onToggleExtraRow={handleToggleExtraRow}
-          snapshotLabel={snapshotLabel}
-          comparisonContext={comparisonContext}
-          exportMeta={exportMeta}
-        />
-
-        {/* Клинические подсказки и тактика в рентгеноперационной */}
-        {hasManualHypothesis && <ClinicalInsights
-          caseId={effectiveCaseId}
-          manualMode={manualMode}
-          arteryName={resolvedCase.arteryName}
-          segmentLabel={resolvedCase.segmentLabel}
-          territoryName={resolvedCase.territoryName}
-          insights={resolvedCase.caseData.clinicalInsights}
-        />}
-      </main>
+      )}
     </div>
   );
 }

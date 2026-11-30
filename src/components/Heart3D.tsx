@@ -13,6 +13,7 @@ import { getHeartSegmentGeometry } from '../presentation/heartSegmentGeometry';
 import { getHeartLandmarks } from '../presentation/heartLandmarks';
 import { ARTERY_LABELS } from '../presentation/arteryLabels';
 import { createDiaphragmGeometry } from '../presentation/diaphragm';
+import { createAnatomicalHeartPoseGroup } from '../presentation/heartAnatomicalPose';
 import { createFluoroMaterial } from '../presentation/fluoroscopy';
 import { createStenosedLumen, getProximalRcaDistalMask, getStenosisAxis } from '../presentation/coronaryStenosis';
 import { createCoronaryStump } from '../presentation/coronaryStump';
@@ -104,6 +105,11 @@ interface Heart3DProps {
   dominance: Dominance;
   isDark?: boolean;
   ecgContext?: HeartEcgContext;
+  externalViewMode?: ViewMode;
+  onRequestViewMode?: (mode: ViewMode) => void;
+  embeddedSidebar?: boolean;
+  externalVisible?: boolean;
+  fillContainer?: boolean;
   exercise?: {
     targets: readonly CaseId[];
     selected?: CaseId;
@@ -662,8 +668,11 @@ function HeartSceneContent({
           }
         });
 
-        rightScene.updateMatrixWorld(true);
-        const coreBox = new THREE.Box3().setFromObject(rightScene);
+        // Укладываем модель сердца в истинное анатомическое положение в средостении (наклон оси ЛЖ ~42°, верхушка к 5-му межреберью).
+        const heartPose = createAnatomicalHeartPoseGroup(rightScene);
+        const coreBox = new THREE.Box3().setFromObject(heartPose, true);
+        heartPose.add(leftScene);
+        heartPose.updateMatrixWorld(true);
 
         const size = new THREE.Vector3();
         const center = new THREE.Vector3();
@@ -678,11 +687,11 @@ function HeartSceneContent({
           ? createDiaphragmGeometry(heartSurface, lungBounds)
           : null;
 
-        // Все части уже совмещены в GLB. Нормализуем группы, сохраняя преобразования внутри файлов.
+        // Нормализуем сердце и неподвижную грудную клетку в единой мировой системе координат.
         const wrapper = new THREE.Group();
         wrapper.scale.setScalar(normScale);
         wrapper.position.copy(center).multiplyScalar(-normScale);
-        wrapper.add(rightScene, leftScene);
+        wrapper.add(heartPose);
         wrapper.updateMatrixWorld(true);
 
         const fluoro = new THREE.Group();
@@ -1683,7 +1692,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     }
   }, []);
 
-  const handleSwitchMode = (nextMode: ViewMode) => {
+  const applyViewMode = useCallback((nextMode: ViewMode) => {
     setViewMode(nextMode);
     if (nextMode === 'angio') {
       setShowCArmHud(true);
@@ -1697,7 +1706,18 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
       setCommandNonce((n) => n + 1);
       setBolusNonce((n) => n + 1);
     }
+  }, [sceneCaseId, props.dominance]);
+
+  const handleSwitchMode = (nextMode: ViewMode) => {
+    applyViewMode(nextMode);
+    props.onRequestViewMode?.(nextMode);
   };
+
+  useEffect(() => {
+    if (props.externalViewMode && props.externalViewMode !== viewMode) {
+      applyViewMode(props.externalViewMode);
+    }
+  }, [props.externalViewMode, viewMode, applyViewMode]);
 
   useEffect(() => {
     if (!isExercise && viewMode === 'angio') {
@@ -1771,7 +1791,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     setShowCompareTable(visible => !visible);
   }, []);
 
-  const isSidebarLayout = isFullscreen && viewMode === 'angio';
+  const isSidebarLayout = (isFullscreen || Boolean(props.embeddedSidebar)) && viewMode === 'angio';
+  const isCompactAnatomy = Boolean(props.fillContainer) && !isFullscreen && viewMode === 'anatomy';
+  const effectiveVisible = (props.externalVisible ?? true) && isVisible;
   const isSyngo = true;
 
   const syngoToggleBtn = (active: boolean) =>
@@ -1781,14 +1803,16 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     <div
       className={
         isSidebarLayout
-          ? 'syngo-panel flex w-full shrink-0 flex-col gap-2.5 overflow-y-auto border-t p-3 lg:w-80 lg:border-l lg:border-t-0 xl:w-96'
+          ? `syngo-panel flex w-full shrink-0 flex-col gap-2 overflow-y-auto border-t p-2 ${
+              isFullscreen ? 'max-md:max-h-[34dvh]' : 'max-md:max-h-[24dvh]'
+            } md:w-72 md:max-h-none md:border-l md:border-t-0 md:p-3 lg:w-80 xl:w-96`
           : isSyngo
             ? 'syngo-panel space-y-2 border-t p-2.5'
             : 'space-y-2 border-t border-slate-100 bg-slate-50/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/70'
       }
     >
       {isSidebarLayout && showCArmHud && (
-        <div>
+        <div className="hidden md:block">
           <span className="syngo-tab">С-дуга (ЭОП)</span>
           <div className="syngo-card flex justify-center p-2">
             <CArmDiagram angles={liveAngles} dark compact />
@@ -1805,9 +1829,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               : 'rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
           } ${isSidebarLayout ? 'flex-col items-stretch' : ''}`}
         >
-          <div className={`flex flex-wrap items-center gap-3 ${isSidebarLayout ? 'flex-col items-stretch gap-2' : ''}`}>
-            <label className="flex items-center justify-between gap-1.5">
-              <span className="w-16 font-bold text-slate-700 dark:text-slate-200">RAO / LAO</span>
+          <div className={`flex min-w-0 flex-wrap items-center gap-2 sm:gap-3 ${isSidebarLayout ? 'w-full flex-col items-stretch gap-2' : 'w-full sm:w-auto'}`}>
+            <label className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+              <span className="w-16 shrink-0 font-bold text-slate-700 dark:text-slate-200">RAO / LAO</span>
               <input
                 type="range"
                 min={-60}
@@ -1815,15 +1839,15 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 step={1}
                 value={Math.max(-60, Math.min(90, liveAngles.laoDeg))}
                 onChange={(e) => handleSliderChange({ laoDeg: Number(e.target.value) })}
-                className={`h-1.5 cursor-pointer accent-sky-600 dark:accent-sky-400 ${isSidebarLayout ? 'flex-1' : 'w-24'}`}
+                className={`h-1.5 min-w-0 cursor-pointer accent-sky-600 dark:accent-sky-400 ${isSidebarLayout ? 'flex-1' : 'flex-1 sm:w-24 sm:flex-none'}`}
               />
-              <span className="w-14 text-right font-mono font-bold text-slate-900 dark:text-white">
+              <span className="w-14 shrink-0 text-right font-mono font-bold text-slate-900 dark:text-white">
                 {formattedLive.horiz.replace(' (задн.)', '')}
               </span>
             </label>
 
-            <label className="flex items-center justify-between gap-1.5">
-              <span className="w-16 font-bold text-slate-700 dark:text-slate-200">CAU / CRA</span>
+            <label className="flex min-w-0 flex-1 items-center justify-between gap-1.5">
+              <span className="w-16 shrink-0 font-bold text-slate-700 dark:text-slate-200">CAU / CRA</span>
               <input
                 type="range"
                 min={-45}
@@ -1831,9 +1855,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 step={1}
                 value={Math.max(-45, Math.min(45, liveAngles.cranDeg))}
                 onChange={(e) => handleSliderChange({ cranDeg: Number(e.target.value) })}
-                className={`h-1.5 cursor-pointer accent-rose-600 dark:accent-rose-400 ${isSidebarLayout ? 'flex-1' : 'w-24'}`}
+                className={`h-1.5 min-w-0 cursor-pointer accent-rose-600 dark:accent-rose-400 ${isSidebarLayout ? 'flex-1' : 'flex-1 sm:w-24 sm:flex-none'}`}
               />
-              <span className="w-14 text-right font-mono font-bold text-slate-900 dark:text-white">
+              <span className="w-14 shrink-0 text-right font-mono font-bold text-slate-900 dark:text-white">
                 {formattedLive.vert}
               </span>
             </label>
@@ -1886,7 +1910,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
       </div>
 
       {/* Группы стандартных проекций (ЛКА и ПКА) */}
-      <div>
+      {!isCompactAnatomy && <div>
         {isSyngo && <span className="syngo-tab">Проекции КАГ</span>}
         <div className={`grid grid-cols-1 gap-1.5 ${isSidebarLayout ? '' : 'sm:grid-cols-12'}`}>
           <div
@@ -1957,9 +1981,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             })}
           </div>
         </div>
-      </div>
+      </div>}
 
-      {!exercise && (
+      {!exercise && !isCompactAnatomy && (
         <ProjectionGuide
           activeProjInfo={activeProjInfo}
           showGuideCard={showGuideCard}
@@ -1977,12 +2001,14 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
       ref={rootRef}
       className={`flex flex-col ${
         isFullscreen
-          ? 'fixed inset-0 z-50 overflow-hidden bg-slate-950'
-          : 'syngo-panel rounded-md border shadow-sm transition-colors'
+          ? 'fixed inset-0 z-50 h-[100dvh] w-full max-w-full overflow-hidden bg-slate-950'
+          : props.fillContainer
+            ? 'syngo-panel h-full min-h-0 min-w-0 max-w-full overflow-hidden rounded-md border shadow-sm transition-colors'
+            : 'syngo-panel min-w-0 max-w-full rounded-md border shadow-sm transition-colors'
       }`}
     >
       {/* Шапка 3D-окна */}
-      <div className="syngo-panel flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="syngo-panel flex flex-wrap items-center justify-between gap-1.5 border-b px-2 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
         {!exercise && <div className="flex flex-wrap items-center gap-2">
           <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
             <button
@@ -2189,15 +2215,16 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           {stenosisPoints.map(id => <option key={id} value={id}>{ARTERY_LABELS[landmarks[id]!.mesh].shortRu}</option>)}
         </select>
       </label>}
-      {!exercise && <p className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{pointOverride
+      {!exercise && !isFullscreen && !props.fillContainer && <p className="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400">{pointOverride
         ? 'КАГ показывает выбранную точку стеноза. ЭКГ и схема AHA относятся к исходному сценарию.'
         : '3D показывает поражённые сосуды; зоны миокарда — на схеме AHA.'}{props.dominance === 'left' ? ' Левый тип показан условно: форма сосудов фиксирована.' : ''}</p>}
-      {/* Рабочая область: 3D-окно / квадратный детектор 1:1 + панель управления (снизу или справа в полном экране КАГ) */}
-      <div className={isSidebarLayout ? 'flex min-h-0 flex-1 flex-col lg:flex-row' : isFullscreen ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col'}>
+      {/* Рабочая область: 3D-окно / квадратный детектор 1:1 + панель управления (снизу на портрете или справа на ландшафте/десктопе в полном экране КАГ) */}
+      <div className={isSidebarLayout ? 'flex min-h-0 flex-1 flex-col md:flex-row' : isFullscreen || props.fillContainer ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col'}>
         {/* Внешнее поле ангиографа / анатомического окна */}
         <div
+          style={viewMode === 'angio' ? { containerType: 'size' } : undefined}
           className={`relative flex items-center justify-center overflow-hidden ${
-            isFullscreen ? 'min-h-0 flex-1' : 'h-[360px] flex-none sm:h-[460px]'
+            isFullscreen || props.fillContainer ? 'min-h-0 flex-1' : 'h-[360px] flex-none sm:h-[460px]'
           } ${
             viewMode === 'angio'
               ? 'bg-[#090b0f] p-0 sm:p-2'
@@ -2208,7 +2235,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           <div
             className={
               viewMode === 'angio'
-                ? 'relative flex h-full max-h-full max-w-full items-stretch justify-center rounded-[2px] border border-[#2b303a] bg-[#0c0e14] p-[1.5px] shadow-[0_0_48px_rgba(0,0,0,0.95)] ring-1 ring-black'
+                ? 'relative inline-flex items-stretch justify-center rounded-[2px] border border-[#2b303a] bg-[#0c0e14] p-[1.5px] shadow-[0_0_48px_rgba(0,0,0,0.95)] ring-1 ring-black'
                 : 'relative h-full w-full'
             }
           >
@@ -2216,9 +2243,17 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             <div
               ref={canvasContainerRef}
               onContextMenu={(e) => e.preventDefault()}
+              style={
+                viewMode === 'angio'
+                  ? {
+                      width: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
+                      height: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
+                    }
+                  : undefined
+              }
               className={`relative overflow-hidden ${
                 viewMode === 'angio'
-                  ? 'fluoro-viewport aspect-square h-full max-h-full max-w-full bg-[#cecece] shadow-[inset_0_0_16px_rgba(0,0,0,0.45)]'
+                  ? 'fluoro-viewport bg-[#cecece] shadow-[inset_0_0_16px_rgba(0,0,0,0.45)]'
                   : 'h-full w-full'
               }`}
             >
@@ -2257,14 +2292,14 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 <div
                   aria-hidden="true"
                   className="fluoro-detector pointer-events-none absolute inset-0 z-[1] overflow-hidden"
-                  data-live={isVisible && !savedView}
+                  data-live={effectiveVisible && !savedView}
                 />
               )}
 
               {/* HUD внутри детектора: в КАГ — чистый OSD Siemens AXIOM-Artis, в анатомии — компактная карточка */}
               {viewMode === 'angio' ? (
                 <>
-                  <div className="pointer-events-none absolute left-2.5 top-2 z-20 font-mono text-[10.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:text-[11px]">
+                  <div className="pointer-events-none absolute left-2 top-1.5 z-20 font-mono text-[9.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:left-2.5 sm:top-2 sm:text-[11px]">
                     <div className="font-bold tracking-wide">
                       {exercise ? 'КАГ · Учебный случай' : CORONARY_CASES[props.activeCaseId].shortTitle}
                     </div>
@@ -2273,35 +2308,35 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                     </div>
                   </div>
 
-                  <div className="pointer-events-none absolute left-1/2 top-2 z-20 -translate-x-1/2 font-mono text-xs font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+                  <div className="pointer-events-none absolute left-1/2 top-1.5 z-20 -translate-x-1/2 font-mono text-[10px] font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] sm:top-2 sm:text-xs">
                     H
                   </div>
 
-                  <div className="pointer-events-none absolute right-2.5 top-2 z-20 text-right font-mono text-[10.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:text-[11px]">
+                  <div className="pointer-events-none absolute right-2 top-1.5 z-20 text-right font-mono text-[9.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:right-2.5 sm:top-2 sm:text-[11px]">
                     <div className="font-semibold">НЕ-СИМЕНС А2</div>
                     <div className="text-slate-100/90">HFS</div>
                   </div>
 
                   <div
-                    className={`pointer-events-none absolute right-2.5 z-20 text-right font-mono text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] leading-[1.2] ${
-                      showEcgStrip ? 'bottom-[94px]' : 'bottom-[2px]'
+                    className={`pointer-events-none absolute right-2 z-20 text-right font-mono text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] leading-[1.15] sm:right-2.5 sm:leading-[1.2] ${
+                      showEcgStrip ? 'bottom-[74px] sm:bottom-[94px]' : 'bottom-[2px]'
                     }`}
                   >
-                    <div className="mb-1 text-xs font-extrabold tracking-tight text-white sm:text-sm">
+                    <div className="mb-0.5 text-[11px] font-extrabold tracking-tight text-white sm:mb-1 sm:text-sm">
                       {formattedLive.full}
                     </div>
                     {rentropGrade > 0 && activeLesionType === 'occlusion' && !props.reperfused && (
-                      <div className="mb-0.5 text-[10px] font-semibold text-amber-200">
+                      <div className="mb-0.5 text-[9px] font-semibold text-amber-200 sm:text-[10px]">
                         Rentrop {rentropGrade} (донор: {donorSystem === 'RCA' ? 'ПКА' : 'ЛКА'})
                       </div>
                     )}
-                    <div className="text-[11px] font-semibold sm:text-xs">1024 X 1024</div>
-                    <div className="text-[9.5px] text-slate-200/90 font-medium">EE 0%</div>
-                    <div className="text-[9.5px] text-slate-200/90 font-medium">AB 0%</div>
-                    <div className="h-1.5" />
-                    <div className="text-[9.5px] text-slate-200/90 font-medium">FLEX</div>
-                    <div className="text-[9.5px] text-slate-200/90 font-medium">WC&nbsp;&nbsp;&nbsp;&nbsp;50 [W 3706]</div>
-                    <div className="text-[9.5px] text-slate-200/90 font-medium">WB&nbsp;&nbsp;3100 [C 1687]</div>
+                    <div className="text-[9.5px] font-semibold sm:text-xs">1024 X 1024</div>
+                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">EE 0%</div>
+                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">AB 0%</div>
+                    <div className="h-0.5 sm:h-1.5" />
+                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">FLEX</div>
+                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">WC&nbsp;&nbsp;&nbsp;&nbsp;50 [W 3706]</div>
+                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">WB&nbsp;&nbsp;3100 [C 1687]</div>
                   </div>
                 </>
               ) : (
@@ -2315,7 +2350,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               )}
 
               <HeartCanvasViewport
-                isVisible={isVisible}
+                isVisible={effectiveVisible}
                 activeCaseId={sceneCaseId}
                 lesionType={activeLesionType}
                 exercise={exercise}
@@ -2342,18 +2377,13 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
 
               {!showEcgStrip && (
                 <div
-                  className={`pointer-events-none absolute bottom-1.5 left-2 z-20 max-w-[50%] rounded-md px-1.5 py-0.5 text-[9.5px] ${
+                  className={`pointer-events-none absolute bottom-1.5 left-2 z-20 hidden max-w-[50%] rounded-md px-1.5 py-0.5 text-[9.5px] sm:block ${
                     viewMode === 'angio'
                       ? 'text-white/70 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]'
                       : 'bg-white/94 text-slate-600 shadow-sm dark:bg-slate-900/90 dark:text-slate-300'
                   }`}
                 >
-                  <span className="hidden sm:inline">
-                    ЛКМ — вращать · ПКМ — перемещать · Колесо — зум
-                  </span>
-                  <span className="sm:hidden">
-                    1 палец — вращать · 2 пальца — зум
-                  </span>
+                  ЛКМ — вращать · ПКМ — перемещать · Колесо — зум
                 </div>
               )}
 

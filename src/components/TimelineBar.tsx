@@ -20,6 +20,7 @@ interface TimelineBarProps {
   isPathological: boolean;
   category: SyndromeCategory;
   lesionType: LesionType;
+  dock?: boolean;
 }
 
 const TimelineBarComponent: React.FC<TimelineBarProps> = ({
@@ -31,6 +32,7 @@ const TimelineBarComponent: React.FC<TimelineBarProps> = ({
   isPathological,
   category,
   lesionType,
+  dock = false,
 }) => {
   const nearest = getNearestStagePreset(timeline);
   const canCompareReperfusion = isPathological && lesionType !== 'none';
@@ -56,6 +58,103 @@ const TimelineBarComponent: React.FC<TimelineBarProps> = ({
       : reperfused
         ? 'После ранней успешной реперфузии · TIMI 3'
         : 'Сравнить с ранней успешной реперфузией';
+
+  if (dock) {
+    return (
+      <div className="syngo-panel shrink-0 border-t px-2.5 py-1.5 shadow-sm transition-colors sm:px-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <span className="hidden items-center gap-1 pr-1 text-[10.5px] font-bold uppercase tracking-wider text-slate-700 xl:flex dark:text-slate-200">
+              <Clock className="h-3 w-3 text-red-700 dark:text-red-400" />
+              Этап:
+            </span>
+            {STAGE_PRESETS.map((stage) => {
+              const isActive = stage.id === nearest.id;
+              return (
+                <button
+                  key={stage.id}
+                  type="button"
+                  disabled={!isPathological}
+                  title={`${stage.label} (${stage.timeRange})`}
+                  onClick={() => onChangeTimeline(stage.timelineValue)}
+                  className={`px-2 py-0.5 text-[11px] font-bold ${
+                    isActive && isPathological ? 'syngo-btn-red' : 'syngo-btn'
+                  }`}
+                >
+                  {stage.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="hidden min-w-0 flex-1 items-center gap-2 sm:flex sm:max-w-[260px]">
+            <span className="hidden text-[10px] font-semibold text-slate-500 sm:inline dark:text-slate-400">
+              0 мин
+            </span>
+            <input
+              type="range"
+              aria-label="Шкала времени инфаркта"
+              min={0}
+              max={1}
+              step={0.01}
+              disabled={!isPathological}
+              value={timeline}
+              onChange={(e) => onChangeTimeline(parseFloat(e.target.value))}
+              className="h-1.5 min-w-[80px] flex-1 cursor-pointer appearance-none rounded-lg bg-slate-300 accent-red-700 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-slate-700"
+            />
+            <span className="hidden text-[10px] font-semibold text-slate-500 sm:inline dark:text-slate-400">
+              &gt;1 мес
+            </span>
+          </div>
+
+          <button
+            type="button"
+            disabled={!canCompareReperfusion}
+            title={pciButtonLabel}
+            onClick={onToggleReperfused}
+            className={`flex shrink-0 items-center gap-1.5 px-2.5 py-1 text-[11px] font-bold ${
+              !canCompareReperfusion
+                ? 'syngo-btn'
+                : reperfused
+                  ? 'syngo-btn-green'
+                  : 'syngo-btn-red'
+            }`}
+          >
+            {reperfused && canCompareReperfusion ? (
+              <HeartPulse className="h-3.5 w-3.5 animate-pulse" />
+            ) : (
+              <Activity className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {isPathological && lesionType === 'none'
+                ? 'КА интактны'
+                : reperfused
+                  ? 'ЧКВ · TIMI 3'
+                  : 'ЧКВ · сравнить'}
+            </span>
+          </button>
+        </div>
+
+        <p
+          className="mt-1 hidden truncate text-[11px] text-slate-600 sm:block dark:text-slate-300"
+          title={isPathological ? `${nearest.label} (${nearest.timeRange}): ${stageText}` : undefined}
+        >
+          {!isPathological ? (
+            caseId === 'lbbb_benign' || caseId === 'early_repol'
+              ? 'Статический ЭКГ-паттерн (без инфарктной эволюции ST–T и формирования Q).'
+              : 'Выберите патологический сценарий, чтобы изучить эволюцию ЭКГ во времени и эффект ЧКВ.'
+          ) : (
+            <>
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {nearest.label} ({nearest.timeRange}):
+              </span>{' '}
+              {stageText}
+            </>
+          )}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="syngo-panel rounded-md border px-4 py-3 shadow-sm transition-colors">

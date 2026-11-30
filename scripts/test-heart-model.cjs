@@ -20,6 +20,7 @@ const {
 const { getHeartSegmentGeometry } = require('../src/presentation/heartSegmentGeometry.ts');
 const { CASE_ORDER, CORONARY_CASES } = require('../src/core/content/coronaryCases.ts');
 const { createDiaphragmGeometry } = require('../src/presentation/diaphragm.ts');
+const { createAnatomicalHeartPoseGroup } = require('../src/presentation/heartAnatomicalPose.ts');
 const { createStenosedLumen, getProximalRcaDistalMask, getStenosisAxis } = require('../src/presentation/coronaryStenosis.ts');
 const { createCoronaryStump } = require('../src/presentation/coronaryStump.ts');
 
@@ -346,4 +347,47 @@ test('Коллатерали Rentrop (ретроградный градиент 
   assert.equal(getCollateralDonorSystem('pda', 'right'), 'LCA');
   assert.equal(getCollateralDonorSystem('pda', 'left'), 'RCA');
   assert.equal(getCollateralDonorSystem('normal', 'right'), null);
+});
+
+test('Анатомическая постановка сердца в средостении сохраняет границы грудной клетки и раскрывает «Паука»', async () => {
+  const { Box3, Vector3 } = require('three');
+  const [right, lungs, skeleton] = await Promise.all(
+    ['heart_segmented.glb', 'lungs.glb', 'spine.glb'].map(loadModel)
+  );
+  const posedHeart = createAnatomicalHeartPoseGroup(right);
+  const heartBounds = new Box3().setFromObject(posedHeart, true);
+  const lungBounds = new Box3().setFromObject(lungs, true);
+  const spine = skeleton.getObjectByName('spine_spine_0');
+  const sternum = skeleton.getObjectByName('sternum_sternum_0');
+  const spineBounds = new Box3().setFromObject(spine, true);
+  const sternumBounds = new Box3().setFromObject(sternum, true);
+
+  assert.ok(lungBounds.min.y < heartBounds.min.y && lungBounds.max.y > heartBounds.max.y,
+    'Повёрнутое сердце остаётся в вертикальных границах лёгких');
+  assert.ok(spineBounds.getCenter(new Vector3()).z < heartBounds.min.z && sternumBounds.max.z > heartBounds.max.z,
+    'Повёрнутое сердце остаётся между позвоночником и грудиной');
+
+  const cti = (heartBounds.max.x - heartBounds.min.x) / (lungBounds.max.x - lungBounds.min.x);
+  assert.ok(cti > 0.38 && cti <= 0.50, `Кардиоторакальный индекс должен быть физиологическим (0.38–0.50), получено ${cti.toFixed(3)}`);
+
+  // Проверка проекции «Паук» (LAO 45°, CAU 30°): ствол ЛКА идёт снизу вверх, ПМЖВ вверх-влево, ОВ вправо.
+  const geom = getHeartSegmentGeometry('right');
+  const worldVec = (seg) => {
+    const mesh = right.getObjectByName(seg);
+    const p0 = mesh.localToWorld(new Vector3(...geom[seg].entry));
+    const p1 = mesh.localToWorld(new Vector3(...geom[seg].end));
+    return p1.sub(p0).normalize();
+  };
+  const az = 45 * Math.PI / 180;
+  const el = -30 * Math.PI / 180;
+  const camDir = new Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), Math.cos(el) * Math.cos(az));
+  const camRight = new Vector3().crossVectors(new Vector3(0, 1, 0), camDir).normalize();
+  const camUp = new Vector3().crossVectors(camDir, camRight).normalize();
+
+  const lmca = worldVec('LMCA');
+  const lad = worldVec('LAD_prox');
+  const lcx = worldVec('LCx');
+  assert.ok(lmca.dot(camUp) > 0.12, 'В проекции «Паук» ствол ЛКА (LMCA) должен идти снизу вверх');
+  assert.ok(lad.dot(camUp) > 0.25 && lad.dot(camRight) < -0.1, 'В проекции «Паук» проксимальная ПМЖВ (LAD) должна уходить вверх и влево');
+  assert.ok(lcx.dot(camRight) > 0.14 && lcx.dot(camUp) < -0.25, 'В проекции «Паук» огибающая артерия (LCx) должна уходить вправо и вниз');
 });
