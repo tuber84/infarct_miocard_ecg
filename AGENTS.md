@@ -34,7 +34,7 @@
 Вся синхронизация сосредоточена в едином источнике истины: верхнеуровневая маршрутизация режимов (`Атлас` / `Тренировка`, переключение 6 разделов рабочей станции syngo, синхронизация с `window.history` и ленивый `React.lazy`) находится в `src/App.tsx`, а состояние атласа сосредоточено в `src/components/AtlasView.tsx`.
 
 Интерфейс спроектирован как **однооконная рабочая станция (`100dvh`)** без вертикального скролла страницы:
-- На десктопе (`>= 768px`) используется фиксированный левый рейл шириной `84px` в стиле Siemens syngo с шестью разделами: `Локализатор` (`localizer`), `С-дуга` (`cathlab`), `ЭКГ` (`ecg`), `Разбор` (`insights`), `Физиология (резерв)` (`physiology`), `Тренировка` (`training`).
+- На десктопе (`>= 768px`) используется фиксированный левый рейл шириной `84px` в стиле Siemens syngo с шестью разделами: `Локализатор` (`localizer`), `С-дуга` (`cathlab`), `ЭКГ` (`ecg`), `Разбор` (`insights`), `Физиология` (`physiology`), `Тренировка` (`training`).
 - На мобильных устройствах (`< 768px`) навигация переключается на эргономичный нижний таб-бар с безопасными отступами (`safe-area-inset-bottom`).
 - 3D-компонент `Heart3D.tsx` монтируется единожды и сохраняется между вкладками `Локализатор` и `С-дуга` (управляется через `fillContainer`, `externalViewMode` и `externalVisible`), что исключает сброс WebGL-контекста и повторную загрузку тяжелых GLB-ассетов.
 - Нижний док-бар `TimelineBar.tsx` (`dock=true`) постоянно доступен внизу вкладок атласа, обеспечивая моментальную смену стадий инфаркта во времени (`timeline`) и состояния ЧКВ (`reperfused`).
@@ -73,6 +73,7 @@
 | :--- | :--- |
 | Добавить новый сценарий ИМпST / ИМбпST / мимик | `src/core/types.ts` (`CaseId`), `src/core/content/coronaryCases.ts` (`CORONARY_CASES`, `CASE_ORDER`, привязки в `src/presentation/heartLandmarks.ts` и при необходимости `replacesBaseMarker`), `src/data/angiographyProjections.ts` (`CASE_OPTIMAL_PROJECTION`, `getOptimalProjectionForCase`), `src/presentation/segmentedHeart.ts` и `src/presentation/arteryLabels.ts`, `src/components/AtlasView.tsx` (`STEMI_CASES`/`NSTEMI_CASES`/`CHIP_LABELS`), при необходимости `src/core/ecg/localizer.ts` |
 | Настроить морфологию волн (de Winter, Wellens, Sgarbossa, Brugada) | `src/core/types.ts` (`StShape`, `LeadShiftProfile`), `src/core/ecg/ecgEngine.ts` (`sampleBeatMv`, `getLeadBadge`) |
+| Изменить схему проведения, учебные отведения или пояснения к норме и блокадам ножек | `src/components/PhysiologyPanel.tsx`. Границы фаз берутся из `getBeatTiming()`, сигнал — из `sampleBeatMv()`. Морфология QRS задаётся через `QrsPattern` в ядре. |
 | Изменить стадии времени или эффект ЧКВ (TIMI 3) | `src/core/ecg/ecgEngine.ts` (`STAGE_PRESETS`, `NSTEMI_STAGE_SUMMARIES`, `DE_WINTER_STAGE_SUMMARIES`, `NATURAL_KEYFRAMES`, `REPERFUSED_KEYFRAMES`, `computeStageModifiers`), `src/components/TimelineBar.tsx` |
 | Добавить отведения / поменять сетку бумаги, печать, «Было/Стало» или калипер | `src/components/EcgPaper.tsx`, `src/utils/ecgPaperRender.ts`, `src/components/CabreraCircle.tsx`, `src/index.css`, `src/core/ecg/ecgEngine.ts` (`NORMAL_LEAD_BASE`, `computeFrontalVectors`) |
 | Артефакты ЭКГ / текстура бумаги | `src/core/ecg/artifacts.ts`, `src/utils/ecgPaperTexture.ts`, `src/components/EcgPaper.tsx` |
