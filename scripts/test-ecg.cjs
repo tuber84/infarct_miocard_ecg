@@ -184,6 +184,22 @@ test('БЛНПГ: ширина QRS 148 мс, критерии Сгарбосса
   assert.ok(stV2Benign / 17.5 < 0.2, `Ожидалось |ST/S| < 0.20 в V2, получено ${stV2Benign / 17.5}`);
 });
 
+test('Полная БПНПГ: поздний R′ в V1, широкий конечный S в V6 и сохранённый PR', () => {
+  const rr = 60 / 72;
+  const stage = computeStageModifiers(0, false);
+  const { pOnset, qrsOnset, j } = getBeatTiming(rr, false, 'rbbb');
+  const sample = (lead, fraction) =>
+    sampleBeatMv(qrsOnset + (j - qrsOnset) * fraction, rr, lead, undefined, stage,
+      { ...options, qrsPattern: 'rbbb' });
+  close((j - qrsOnset) * 1000, 136, 1e-9, 'Ширина QRS');
+  close(qrsOnset - pOnset, getBeatTiming(rr).qrsOnset - pOnset, 1e-9, 'Интервал PR');
+  assert.ok(sample('V1', 0.1) > 0 && sample('V1', 0.35) < 0 &&
+    sample('V1', 0.74) > sample('V1', 0.1), 'Ожидался комплекс rSR′ в V1');
+  assert.ok(sample('V6', 0.3) > 0 && sample('V6', 0.74) < 0 && sample('V6', 0.93) < 0,
+    'Ожидался широкий конечный S в V6');
+  close(sample('V1', 1), 0, 1e-9, 'Точка J при нулевом смещении ST');
+});
+
 test('Острый перикардит (смещение PR без Q) и Такоцубо (без подъёма в V1 и гигантские T↓)', () => {
   const acute = computeStageModifiers(.35, false);
   const subacute = computeStageModifiers(.8, false);

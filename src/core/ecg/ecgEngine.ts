@@ -587,9 +587,10 @@ export function getBeatTiming(
   const pEnd = 0.12;
   const qrsOnset = pOnset + prDurationSec;
   const isLbbb = !aivr && qrsPattern === 'lbbb';
-  const qrsDuration = aivr ? 0.144 : isLbbb ? 0.148 : 0.088;
+  const isRbbb = !aivr && qrsPattern === 'rbbb';
+  const qrsDuration = aivr ? 0.144 : isLbbb ? 0.148 : isRbbb ? 0.136 : 0.088;
   const j = qrsOnset + qrsDuration;
-  const baseQt = isLbbb ? 0.43 : 0.375;
+  const baseQt = isLbbb ? 0.43 : isRbbb ? 0.41 : 0.375;
   const tEnd = qrsOnset + baseQt * rateScale;
   const tOnset = j + (isLbbb ? 0.048 : 0.06) * rateScale;
   const tPeak = tOnset + (tEnd - tOnset) * 0.55;
@@ -788,6 +789,14 @@ function sampleSingleBeatMv(
           + 0.72 * pulse(t, qrsOnset + qrsDuration * 0.44, tJ)
         );
     }
+  } else if (qrsPattern === 'rbbb') {
+    const at = (fraction: number) => qrsOnset + qrsDuration * fraction;
+    // Ранняя активация желудочков близка к норме. Поздний вектор ПЖ направлен вправо.
+    const rightPrecordial = leadId === 'V1' || leadId === 'V2' || leadId === 'V3R' || leadId === 'V4R';
+    const terminalAmplitude = rightPrecordial ? 1.03 : leadId === 'aVR' ? 0.36 : -0.48;
+    qrsComplex = (rightPrecordial ? 0.23 : base.q) * pulse(t, qrsOnset, at(0.24))
+      + (rightPrecordial ? -0.53 : base.r) * pulse(t, rightPrecordial ? at(0.14) : qrsOnset, at(0.57))
+      + terminalAmplitude * pulse(t, at(0.48), tJ);
   } else {
     // Патологический зубец Q и потеря зубца R (STEMI и поздняя эволюция паттерна де Винтера)
     const qPot = shiftProfile?.qPotential ?? 0;

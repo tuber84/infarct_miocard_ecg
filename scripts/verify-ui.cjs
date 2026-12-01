@@ -79,6 +79,22 @@ app.whenReady().then(async () => {
       const pausedAt = physiologyTime.value;
       await wait();
       check(physiologyTime.value === pausedAt, 'Курсор ЭКГ движется после паузы');
+      await click('Полная БПНПГ');
+      check(physiology.innerText.includes('136 мс') && physiology.innerText.includes('Правый желудочек возбуждается позже') &&
+        canvases[1].getAttribute('aria-label').includes('V1'), 'Не показана полная БПНПГ');
+      const rbbbV1 = canvases[1].toDataURL();
+      await click('V6');
+      check(canvases[1].getAttribute('aria-label').includes('V6') && canvases[1].toDataURL() !== rbbbV1,
+        'Не переключилось отведение при БПНПГ');
+      const rbbbHeart = canvases[0].toDataURL();
+      await click('Полная БЛНПГ');
+      check(physiology.innerText.includes('148 мс') && physiology.innerText.includes('левого желудочка') &&
+        canvases[0].toDataURL() !== rbbbHeart, 'Не показана полная БЛНПГ');
+      const normalConduction = [...physiology.querySelectorAll('button')].find(button => button.textContent.trim() === 'Норма');
+      check(normalConduction, 'Нет режима нормального проведения');
+      normalConduction.click();
+      await wait();
+      check(physiology.innerText.includes('88 мс'), 'Не восстановилась ширина QRS в норме');
       await openWorkspace('Разбор');
       check(text().includes('Основа: клинические рекомендации РФ, 2024'), 'В разборе нет обозначения источника');
       await openWorkspace('Локализатор');

@@ -22,7 +22,7 @@ export type Dominance = 'right' | 'left';
 
 export type SyndromeCategory = 'stemi' | 'nstemi' | 'mimic' | 'normal';
 
-export type QrsPattern = 'normal' | 'lbbb';
+export type QrsPattern = 'normal' | 'lbbb' | 'rbbb';
 
 export type RhythmDisorder = 'none' | 'av_block_1' | 'wenckebach' | 'pvc';
 
