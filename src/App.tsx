@@ -21,6 +21,7 @@ import {
   preferTrainingHome,
 } from './platform/runtime';
 import { applyTheme, readInitialTheme, type ThemeMode } from './platform/theme';
+import { useViewportLayout } from './utils/viewportLayout';
 
 const AtlasView = lazy(() => import('./components/AtlasView'));
 const IOS_INSTALL_DISMISSED_KEY = 'cardioatlas.iosInstallDismissed.v1';
@@ -171,6 +172,7 @@ export default function App() {
   );
 
   const activeWorkspaceTab: WorkspaceTab = mode === 'training' ? 'training' : atlasTab;
+  const { isLowLandscape } = useViewportLayout();
   const openSettings = () => settingsDialog.current?.showModal();
   const mobileSettingsButton = (
     <button
@@ -179,28 +181,46 @@ export default function App() {
       aria-label="Настройки"
       aria-haspopup="dialog"
       aria-controls="app-settings"
-      className="syngo-btn ml-auto inline-flex h-11 w-11 shrink-0 items-center justify-center md:hidden"
+      className={
+        isLowLandscape
+          ? 'hidden'
+          : 'syngo-btn ml-auto inline-flex h-11 w-11 shrink-0 items-center justify-center md:hidden'
+      }
     >
       <Settings aria-hidden="true" className="h-5 w-5" />
     </button>
   );
 
   return (
-    <div className="syngo-surface flex h-[100dvh] w-full flex-col overflow-hidden md:flex-row">
-      {/* Вертикальный боковой rail (десктоп и планшет) */}
+    <div
+      className={`syngo-surface flex h-[100dvh] w-full overflow-hidden ${
+        isLowLandscape ? 'flex-row' : 'flex-col md:flex-row'
+      }`}
+    >
+      {/* Вертикальный боковой rail (десктоп, планшет и низкий альбомный экран) */}
       <aside
         aria-label="Навигация по разделам"
-        className="syngo-panel hidden w-[84px] shrink-0 flex-col items-center justify-between border-r py-2 shadow-sm transition-colors md:flex"
+        className={`syngo-panel shrink-0 flex-col items-center justify-between border-r shadow-sm transition-colors ${
+          isLowLandscape
+            ? 'flex w-[70px] overflow-y-auto py-1 pl-[env(safe-area-inset-left,0px)] md:w-[76px]'
+            : 'hidden w-[84px] py-2 md:flex'
+        }`}
       >
-        <div className="flex w-full flex-col items-center gap-1.5 px-1.5">
-          <div
-            title="КардиоАтлас ЭКГ · НЕ-СИМЕНС А2"
-            className="mb-1 flex h-9 w-9 items-center justify-center rounded-md bg-red-700 text-white shadow-sm"
-          >
-            <Heart className="h-5 w-5" />
-          </div>
+        <div
+          className={`flex w-full flex-col items-center ${
+            isLowLandscape ? 'gap-1 px-1' : 'gap-1.5 px-1.5'
+          }`}
+        >
+          {!isLowLandscape && (
+            <div
+              title="КардиоАтлас ЭКГ · НЕ-СИМЕНС А2"
+              className="mb-1 flex h-9 w-9 items-center justify-center rounded-md bg-red-700 text-white shadow-sm"
+            >
+              <Heart className="h-5 w-5" />
+            </div>
+          )}
 
-          {NAV_ITEMS.map(({ id, label, title, Icon }) => {
+          {NAV_ITEMS.map(({ id, label, shortLabel, title, Icon }) => {
             const active = activeWorkspaceTab === id;
             return (
               <button
@@ -209,12 +229,14 @@ export default function App() {
                 title={title}
                 aria-current={active ? 'page' : undefined}
                 onClick={() => navigateToWorkspace(id)}
-                className={`flex w-full flex-col items-center justify-center gap-0.5 px-1 py-2 text-[9.5px] font-bold leading-tight ${
-                  active ? 'syngo-btn-red' : 'syngo-btn'
-                }`}
+                className={`flex w-full flex-col items-center justify-center gap-0.5 px-1 font-bold leading-tight ${
+                  isLowLandscape ? 'min-h-[36px] py-1 text-[8.5px]' : 'py-2 text-[9.5px]'
+                } ${active ? 'syngo-btn-red' : 'syngo-btn'}`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="w-full text-center">{label}</span>
+                <Icon className={isLowLandscape ? 'h-3.5 w-3.5 shrink-0' : 'h-4 w-4 shrink-0'} />
+                <span className="w-full truncate text-center">
+                  {isLowLandscape ? shortLabel : label}
+                </span>
               </button>
             );
           })}
@@ -225,9 +247,13 @@ export default function App() {
           onClick={openSettings}
           aria-haspopup="dialog"
           aria-controls="app-settings"
-          className="syngo-btn flex min-h-11 w-[68px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[9.5px] font-bold"
+          className={`syngo-btn flex flex-col items-center justify-center gap-0.5 px-1 font-bold ${
+            isLowLandscape
+              ? 'mt-1 min-h-[36px] w-[58px] py-1 text-[8.5px]'
+              : 'min-h-11 w-[68px] py-1.5 text-[9.5px]'
+          }`}
         >
-          <Settings aria-hidden="true" className="h-4 w-4" />
+          <Settings aria-hidden="true" className={isLowLandscape ? 'h-3.5 w-3.5' : 'h-4 w-4'} />
           <span>Настройки</span>
         </button>
       </aside>
@@ -285,10 +311,12 @@ export default function App() {
         </div>
       </div>
 
-      {/* Нижний tab-bar для мобильных экранов */}
+      {/* Нижний tab-bar для мобильных экранов (только в портрете) */}
       <nav
         aria-label="Навигация по разделам"
-        className="syngo-panel safe-bottom grid shrink-0 grid-cols-6 gap-0.5 border-t px-1 py-1 md:hidden"
+        className={`syngo-panel safe-bottom shrink-0 grid-cols-6 gap-0.5 border-t px-1 py-1 ${
+          isLowLandscape ? 'hidden' : 'grid md:hidden'
+        }`}
       >
         {NAV_ITEMS.map(({ id, shortLabel, title, Icon }) => {
           const active = activeWorkspaceTab === id;
@@ -299,7 +327,7 @@ export default function App() {
               title={title}
               aria-current={active ? 'page' : undefined}
               onClick={() => navigateToWorkspace(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[9px] font-bold leading-none ${
+              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-0.5 py-1 text-[9px] font-bold leading-none ${
                 active ? 'syngo-btn-red' : 'syngo-btn'
               }`}
             >

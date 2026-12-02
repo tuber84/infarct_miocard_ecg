@@ -91,3 +91,13 @@ test('Контракт клинической задачи сериализуе�
   assert.ok(errors.some(e=>e.includes('идентификатор этапа')));
   assert.ok(errors.some(e=>e.includes('неизвестный источник')));
 });
+
+test('Все учебные случаи и практикумы каталога проходят валидацию без ошибок', () => {
+  assert.ok(core.CLINICAL_CASE_SCENARIOS.length >= 17);
+  const ids = new Set();
+  for (const scenario of core.CLINICAL_CASE_SCENARIOS) {
+    assert.deepEqual(core.validateScenario(scenario), [], `${scenario.id}: ошибки валидации`);
+    assert.equal(ids.has(scenario.id), false, `Дублирующийся id сценария: ${scenario.id}`);
+    ids.add(scenario.id);
+  }
+});

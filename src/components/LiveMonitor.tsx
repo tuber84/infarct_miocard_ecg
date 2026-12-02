@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Pause, Play } from 'lucide-react';
+import { Activity, ChevronDown, ChevronUp, Pause, Play } from 'lucide-react';
 import { STANDARD_LEADS } from '../core/content/coronaryCases';
 import { sampleEcgAtTimeMv, getEffectiveHeartRate } from '../core/ecg/ecgEngine';
 import { sampleArtifactMv } from '../core/ecg/artifacts';
@@ -37,6 +37,7 @@ const LiveMonitorComponent: React.FC<LiveMonitorProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [paused, setPaused] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const [isVisible, setIsVisible] = useState(true);
   const [channels, setChannels] = useState<1 | 3>(1);
   const [selectedLead, setSelectedLead] = useState<LeadId>(defaultLead);
@@ -388,10 +389,24 @@ const LiveMonitorComponent: React.FC<LiveMonitorProps> = ({
           <div className="rounded-md bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold text-emerald-400 dark:border dark:border-slate-700 dark:bg-slate-950">
             ЧСС {getEffectiveHeartRate(heartRate, options.aivr)}
           </div>
+
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+            title={collapsed ? 'Развернуть осциллограф реального времени' : 'Свернуть осциллограф, отдав высоту ленте ЭКГ'}
+            className="syngo-btn flex items-center gap-1 px-2 py-1 text-[11px] font-bold"
+          >
+            {collapsed ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">{collapsed ? 'Развернуть монитор' : 'Свернуть монитор'}</span>
+          </button>
         </div>
       </div>
 
-      <div ref={containerRef} className="w-full overflow-hidden rounded-b-[5px] bg-[#07110d]">
+      <div
+        ref={containerRef}
+        className={`w-full overflow-hidden rounded-b-[5px] bg-[#07110d] ${collapsed ? 'hidden' : ''}`}
+      >
         <canvas
           ref={canvasRef}
           style={{ width: size.width, height: size.height }}

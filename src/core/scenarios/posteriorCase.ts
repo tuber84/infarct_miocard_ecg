@@ -12,6 +12,7 @@ const ecg = {
 
 export const POSTERIOR_CLINICAL_CASE: ClinicalCaseScenario = {
   schemaVersion: 1, revision: 1, kind: 'clinical-case', id: 'clinical:chest-pain-002',
+  category: 'duty',
   title: 'Дежурство №2 · Первая ЭКГ',
   learningObjectives: [
     'Распознать зеркальные изменения в стандартных отведениях.',
@@ -41,7 +42,7 @@ export const POSTERIOR_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'inferior', text: 'Острый нижний инфаркт с подъёмом ST в II, III, aVF' },
           { id: 'normal', text: 'ЭКГ без ишемических изменений' },
         ],
-        acceptedChoiceIds: ['posterior'], references,
+        acceptedChoiceIds: ['posterior'], references, skillTag: 'posterior-mirror',
         explanation: 'Горизонтальная депрессия ST наиболее заметна в V1–V3. Высокий R в V1–V2 дополняет картину. При сохраняющейся боли эта комбинация заставляет искать прямые признаки поражения задней стенки ЛЖ.',
       },
     },
@@ -55,7 +56,7 @@ export const POSTERIOR_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'repeat', text: 'Только повтор II, III и aVF' },
           { id: 'posterior', text: 'V7–V9' },
         ],
-        acceptedChoiceIds: ['posterior'], references,
+        acceptedChoiceIds: ['posterior'], references, skillTag: 'posterior-mirror',
         explanation: 'V7–V9 регистрируют у заднебоковой поверхности грудной клетки и ищут прямой подъём ST.',
       },
     },
@@ -69,7 +70,7 @@ export const POSTERIOR_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'rules-out', text: 'В задних отведениях есть только депрессия ST' },
           { id: 'identifies-artery', text: 'Подъём ST в V7–V9 устанавливает конкретный сегмент окклюзии' },
         ],
-        acceptedChoiceIds: ['supports'], references,
+        acceptedChoiceIds: ['supports'], references, skillTag: 'posterior-mirror',
         explanation: 'В V7–V9 появился прямой подъём ST. В учебном сигнале он превышает 0,5 мм при усилении 10 мм/мВ. Место и бассейн окклюзии уточняют по КАГ.',
       },
     },
@@ -83,7 +84,7 @@ export const POSTERIOR_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'pda', text: 'Точка 2' },
           { id: 'posterior', text: 'Точка 3' },
         ],
-        acceptedChoiceIds: ['posterior'], references,
+        acceptedChoiceIds: ['posterior'], references, skillTag: 'angio-overlap-rca',
         explanation: 'Контраст проходит по ПКА (RCA) и заполняет ЗМЖВ (PDA). Обрыв виден у начала заднебоковой ветви ПКА (ЗБВ / PLB). Если ветви перекрываются, оцените их в дополнительной проекции.',
       },
     },

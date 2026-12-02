@@ -39,13 +39,23 @@ export function validateScenario(scenario: ClinicalScenario): string[] {
       if (step.extraLeads) check(step.showExtraLeads === true && step.extraLeads.length > 0 &&
         step.extraLeads.every(id => EXTRA_LEADS.includes(id)) && new Set(step.extraLeads).size === step.extraLeads.length, 'Некорректные дополнительные отведения');
       if (step.markLeads) check(!!step.question, 'Для разметки отведений нужен вопрос');
+      if (step.compareWithEcg) {
+        check(!!step.compareWithEcg.title.trim(), 'Отсутствует заголовок предыдущей ЭКГ');
+        check(step.compareWithEcg.profileId in CORONARY_CASES, 'Неизвестный профиль предыдущей ЭКГ');
+        check(Number.isFinite(step.compareWithEcg.timeline) && step.compareWithEcg.timeline >= 0 && step.compareWithEcg.timeline <= 1, 'Стадия предыдущей ЭКГ вне диапазона');
+        check(Number.isFinite(step.compareWithEcg.heartRate) && step.compareWithEcg.heartRate >= 40 && step.compareWithEcg.heartRate <= 150, 'ЧСС предыдущей ЭКГ вне диапазона генератора');
+      }
     }
     if (step.kind === 'angiography') {
-      check(step.profileId in CORONARY_CASES && step.targets.includes(step.profileId), 'Не задана цель КАГ');
-      check(step.targets.length >= 2 && new Set(step.targets).size === step.targets.length &&
-        step.targets.every(id => id in CORONARY_CASES) &&
-        step.question?.choices.length === step.targets.length &&
-        step.question.choices.every(choice => step.targets.some(id => id === choice.id)), 'Точки на КАГ не совпадают с вариантами ответа');
+      if (step.targets) {
+        check(step.profileId in CORONARY_CASES && step.targets.includes(step.profileId), 'Не задана цель КАГ');
+        check(step.targets.length >= 2 && new Set(step.targets).size === step.targets.length &&
+          step.targets.every(id => id in CORONARY_CASES) &&
+          step.question?.choices.length === step.targets.length &&
+          step.question.choices.every(choice => step.targets!.some(id => id === choice.id)), 'Точки на КАГ не совпадают с вариантами ответа');
+      } else {
+        check(step.profileId in CORONARY_CASES && step.requireTwoViews === true && !!step.question, 'Некорректный этап сравнения проекций КАГ');
+      }
     }
     if (step.kind === 'result') refs(step.references, step.id);
     if (step.question) {

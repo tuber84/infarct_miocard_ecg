@@ -37,3 +37,16 @@ export function loadTrainingCaseId(): string | null {
 export function saveTrainingCaseId(id: string): void {
   try { localStorage.setItem(ACTIVE_CASE_KEY, id); } catch { /* Выбор остаётся доступен в текущем сеансе. */ }
 }
+
+export function loadAllAttemptsMap(
+  scenarios: readonly ClinicalCaseScenario[]
+): Record<string, TrainingAttempt[]> {
+  const map: Record<string, TrainingAttempt[]> = {};
+  for (const scenario of scenarios) {
+    const store = loadAttempts(scenario);
+    if (store.attempts.length > 0) {
+      map[scenario.id] = store.attempts;
+    }
+  }
+  return map;
+}

@@ -41,8 +41,10 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import {
   Activity,
   BookOpen,
+  Camera,
   ChevronDown,
   ChevronUp,
+  Columns2,
   Compass,
   Crosshair,
   Eye,
@@ -52,7 +54,9 @@ import {
   Play,
   Radiation,
   RotateCcw,
+  SlidersHorizontal,
   Table2,
+  X,
 } from 'lucide-react';
 import {
   ANGIO_PROJECTIONS,
@@ -69,6 +73,7 @@ import {
   resolveCaseForDominance,
 } from '../core/content/coronaryCases';
 import { computeStageModifiers } from '../core/ecg/ecgEngine';
+import { getAtlasScenario } from '../core/scenarios/catalog';
 import {
   CaseId,
   Dominance,
@@ -77,8 +82,15 @@ import {
   LeadShiftProfile,
   LesionType,
   StageModifiers,
+  SyndromeCategory,
 } from '../core/types';
 import type { TrainingAngiographyView } from '../core/scenarios/types';
+import {
+  CHIP_LABELS,
+  MIMIC_CASES,
+  NSTEMI_CASES,
+  STEMI_CASES,
+} from '../presentation/atlasCaseGroups';
 import {
   CArmAngles,
   cArmAnglesToPosition,
@@ -86,8 +98,40 @@ import {
   formatCArmAngles,
   positionToCArmAngles,
 } from '../utils/cArmMath';
+import { useViewportLayout } from '../utils/viewportLayout';
 import { CArmDiagram } from './CArmDiagram';
 import { AngioEcgOverlay } from './AngioEcgOverlay';
+import { TimelineBar } from './TimelineBar';
+
+interface SavedAngioReference {
+  imageDataUrl: string;
+  angles: CArmAngles;
+  anglesText: string;
+  projectionLabel: string | null;
+  system: AngioSystem;
+  basinLabel: string;
+  caseId: CaseId;
+  caseTitle: string;
+}
+
+export interface MobileCaseControls {
+  shortCaseLabel: string;
+  activeCaseId: CaseId;
+  effectiveCaseId: CaseId;
+  manualMode: boolean;
+  dominance: Dominance;
+  onSelectCase: (id: CaseId) => void;
+  onResetManual: () => void;
+  onChangeDominance: (dom: Dominance) => void;
+  timeline: number;
+  onChangeTimeline: (val: number) => void;
+  reperfused: boolean;
+  onToggleReperfused: () => void;
+  isPathological: boolean;
+  category: SyndromeCategory;
+  lesionType: LesionType;
+  settingsButton?: React.ReactNode;
+}
 
 export interface HeartEcgContext {
   leadProfiles: Partial<Record<LeadId, LeadShiftProfile>>;
@@ -110,12 +154,16 @@ interface Heart3DProps {
   embeddedSidebar?: boolean;
   externalVisible?: boolean;
   fillContainer?: boolean;
+  mobileCaseControls?: MobileCaseControls;
   exercise?: {
-    targets: readonly CaseId[];
+    targets?: readonly CaseId[];
     selected?: CaseId;
     revealed: boolean;
     recordedView?: TrainingAngiographyView;
     onAcquire?: (view: TrainingAngiographyView | undefined) => void;
+    requireTwoViews?: boolean;
+    referenceView?: TrainingAngiographyView;
+    onSaveReference?: (view: TrainingAngiographyView) => void;
   };
 }
 
@@ -174,12 +222,51 @@ class CanvasErrorBoundary extends Component<
 }
 
 function VisibilityInvalidator({ isVisible }: { isVisible: boolean }) {
-  const { invalidate } = useThree();
+  const { gl, size, setSize, invalidate } = useThree();
+  const syncCanvasSize = useCallback(() => {
+    const host = gl.domElement.parentElement?.parentElement;
+    const w = host?.clientWidth ?? 0;
+    const h = host?.clientHeight ?? 0;
+    if (w > 0 && h > 0 && (Math.abs(size.width - w) > 1 || Math.abs(size.height - h) > 1)) {
+      setSize(w, h);
+    }
+  }, [gl, size.width, size.height, setSize]);
+
   useEffect(() => {
     if (isVisible) {
+      syncCanvasSize();
       invalidate();
     }
-  }, [isVisible, invalidate]);
+  }, [isVisible, syncCanvasSize, invalidate]);
+
+  useFrame(() => {
+    if (isVisible) {
+      syncCanvasSize();
+    }
+  });
+
+  return null;
+}
+
+function SnapshotBridge({
+  captureRef,
+}: {
+  captureRef: React.MutableRefObject<(() => string | null) | null>;
+}) {
+  const { gl, scene, camera } = useThree();
+  useEffect(() => {
+    captureRef.current = () => {
+      try {
+        gl.render(scene, camera);
+        return gl.domElement.toDataURL('image/png');
+      } catch {
+        return null;
+      }
+    };
+    return () => {
+      captureRef.current = null;
+    };
+  }, [gl, scene, camera, captureRef]);
   return null;
 }
 
@@ -1079,7 +1166,7 @@ function HeartSceneContent({
           CORONARY_CASES[activeCaseId].category === 'stemi' && lm.stumpPos !== undefined;
 
         if (exercise) {
-          const index = exercise.targets.indexOf(lm.caseId);
+          const index = exercise.targets ? exercise.targets.indexOf(lm.caseId) : -1;
           if (index < 0 || (!exercise.revealed && !exercise.recordedView) ||
             (!exercise.revealed && angioSystem !== 'BOTH' && (angioSystem === 'LCA') !== isLmcaOrLad)) return null;
           const correct = exercise.revealed && isActive;
@@ -1093,13 +1180,19 @@ function HeartSceneContent({
                 aria-label={`Точка КАГ ${index + 1}`}
                 aria-pressed={selected}
                 onClick={() => onSelectCase(lm.caseId)}
-                className={`flex min-h-8 min-w-8 items-center justify-center rounded-full border-2 text-xs font-bold shadow-md ${
-                  correct ? 'border-emerald-300 bg-emerald-800 text-white' :
-                  selected ? 'border-amber-300 bg-amber-800 text-white' :
-                  'border-sky-200 bg-slate-900 text-sky-100 hover:bg-sky-700'
-                }`}
-              >{index + 1}</button>
-              {correct && <span className="absolute left-full top-1 ml-1 whitespace-nowrap rounded bg-emerald-950 px-2 py-1 text-xs font-semibold text-emerald-100">
+                className="group flex h-11 w-11 items-center justify-center rounded-full focus:outline-none"
+              >
+                <span
+                  className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold shadow-md transition-colors ${
+                    correct ? 'border-emerald-300 bg-emerald-800 text-white' :
+                    selected ? 'border-amber-300 bg-amber-800 text-white' :
+                    'border-sky-200 bg-slate-900 text-sky-100 group-hover:bg-sky-700'
+                  }`}
+                >
+                  {index + 1}
+                </span>
+              </button>
+              {correct && <span className="absolute left-full top-1.5 ml-1 whitespace-nowrap rounded bg-emerald-950 px-2 py-1 text-xs font-semibold text-emerald-100">
                 {ARTERY_LABELS[landmarkDefs[lm.caseId]!.mesh].shortRu} · TIMI 0
               </span>}
             </Html>
@@ -1271,6 +1364,7 @@ interface HeartCanvasViewportProps extends HeartSceneProps {
   recenterNonce: number;
   instantMove: boolean;
   onAnglesLiveChange: (angles: CArmAngles) => void;
+  captureSnapshotRef: React.MutableRefObject<(() => string | null) | null>;
 }
 
 /**
@@ -1285,6 +1379,7 @@ const HeartCanvasViewport: React.FC<HeartCanvasViewportProps> = React.memo(
     recenterNonce,
     instantMove,
     onAnglesLiveChange,
+    captureSnapshotRef,
     ...sceneProps
   }) => {
     const controlsRef = useRef<OrbitControlsImpl | null>(null);
@@ -1295,6 +1390,7 @@ const HeartCanvasViewport: React.FC<HeartCanvasViewportProps> = React.memo(
           frameloop={isVisible ? 'always' : 'demand'}
           camera={{ position: INITIAL_CAMERA_POS, fov: 38, near: 0.1, far: 50 }}
           dpr={[1, 1.5]}
+          resize={{ scroll: false, debounce: { scroll: 50, resize: 0 } }}
         >
           <ambientLight intensity={sceneProps.viewMode === 'angio' ? 1.0 : 0.78} />
           <directionalLight position={[4, 6, 5]} intensity={1.1} />
@@ -1302,6 +1398,7 @@ const HeartCanvasViewport: React.FC<HeartCanvasViewportProps> = React.memo(
           <pointLight position={[0, -3, 3]} intensity={0.4} color="#ffd8d8" />
 
           <VisibilityInvalidator isVisible={isVisible} />
+          <SnapshotBridge captureRef={captureSnapshotRef} />
 
           <Suspense fallback={null}>
             <HeartSceneContent {...sceneProps} />
@@ -1316,6 +1413,10 @@ const HeartCanvasViewport: React.FC<HeartCanvasViewportProps> = React.memo(
             maxDistance={7.4}
             minPolarAngle={0.25}
             maxPolarAngle={Math.PI - 0.25}
+            touches={{
+              ONE: THREE.TOUCH.ROTATE,
+              TWO: THREE.TOUCH.DOLLY_PAN,
+            }}
           />
           <CameraRig
             targetAngles={targetAngles}
@@ -1563,8 +1664,74 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const captureSnapshotRef = useRef<(() => string | null) | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showEcgStrip, setShowEcgStrip] = useState(false);
+  const [savedReference, setSavedReference] = useState<SavedAngioReference | null>(null);
+  const [isCompareSplit, setIsCompareSplit] = useState(false);
+  const [showDesktopTechParams, setShowDesktopTechParams] = useState(false);
+
+  type MobileCathOverlay = 'projection' | 'tools' | 'case' | 'expanded';
+  const viewport = useViewportLayout();
+  const useMobileAngio = viewMode === 'angio' && viewport.isCompactMobile;
+  const isLowLandscapeAngio = useMobileAngio && viewport.isLowLandscape;
+  const [mobileOverlay, setMobileOverlay] = useState<MobileCathOverlay | null>(null);
+  const [showDetectorTechInfo, setShowDetectorTechInfo] = useState(false);
+  const [showMobileCheatSheet, setShowMobileCheatSheet] = useState(false);
+  const isMobileExpanded = useMobileAngio && mobileOverlay === 'expanded';
+
+  const mobileOverlayRef = useRef<MobileCathOverlay | null>(null);
+  mobileOverlayRef.current = mobileOverlay;
+
+  const openMobileOverlay = useCallback((next: MobileCathOverlay) => {
+    const current = mobileOverlayRef.current;
+    if (current === next) return;
+    const baseState =
+      window.history.state && typeof window.history.state === 'object'
+        ? window.history.state
+        : {};
+    if (current === null) {
+      window.history.pushState({ ...baseState, __cathOverlay: next }, '');
+    } else {
+      window.history.replaceState({ ...baseState, __cathOverlay: next }, '');
+    }
+    setMobileOverlay(next);
+  }, []);
+
+  const closeMobileOverlay = useCallback(() => {
+    const state = window.history.state as { __cathOverlay?: unknown } | null;
+    if (state && state.__cathOverlay) {
+      window.history.back();
+    } else {
+      setMobileOverlay(null);
+    }
+  }, []);
+
+  const toggleMobileOverlay = useCallback(
+    (target: MobileCathOverlay) => {
+      if (mobileOverlayRef.current === target) {
+        closeMobileOverlay();
+      } else {
+        openMobileOverlay(target);
+      }
+    },
+    [closeMobileOverlay, openMobileOverlay]
+  );
+
+  useEffect(() => {
+    const onPopState = (event: PopStateEvent) => {
+      const st = event.state as { __cathOverlay?: MobileCathOverlay } | null;
+      setMobileOverlay(st?.__cathOverlay ?? null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!useMobileAngio && mobileOverlayRef.current !== null) {
+      setMobileOverlay(null);
+    }
+  }, [useMobileAngio]);
 
   // Контекст ЭКГ для мини-полоски
   const ecgData = useMemo(() => {
@@ -1696,7 +1863,6 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     setViewMode(nextMode);
     if (nextMode === 'angio') {
       setShowCArmHud(true);
-      setShowGuideCard(true);
       const opt = getOptimalProjectionForCase(sceneCaseId, props.dominance);
       const proj = PROJECTION_MAP[opt.projectionId];
       setAngioSystem(opt.system);
@@ -1705,6 +1871,8 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
       setTargetAngles({ laoDeg: proj.laoDeg, cranDeg: proj.cranDeg });
       setCommandNonce((n) => n + 1);
       setBolusNonce((n) => n + 1);
+    } else {
+      setIsCompareSplit(false);
     }
   }, [sceneCaseId, props.dominance]);
 
@@ -1792,9 +1960,207 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
   }, []);
 
   const isSidebarLayout = (isFullscreen || Boolean(props.embeddedSidebar)) && viewMode === 'angio';
+  const isDesktopAngioConsole = isSidebarLayout && !useMobileAngio;
+  const canCompareSideBySide = isDesktopAngioConsole && !exercise && viewport.width >= 1100;
+  const isDesktopCompareActive =
+    canCompareSideBySide && isCompareSplit && savedReference !== null;
   const isCompactAnatomy = Boolean(props.fillContainer) && !isFullscreen && viewMode === 'anatomy';
   const effectiveVisible = (props.externalVisible ?? true) && isVisible;
   const isSyngo = true;
+
+  const handleCaptureForCompare = useCallback(() => {
+    const imageDataUrl = captureSnapshotRef.current?.();
+    if (!imageDataUrl) return;
+    const basinLabel =
+      angioSystem === 'LCA' ? 'ЛКА' : angioSystem === 'RCA' ? 'ПКА' : 'Оба';
+    setSavedReference({
+      imageDataUrl,
+      angles: { ...liveAngles },
+      anglesText: formattedLive.full,
+      projectionLabel: nearestProj?.shortLabel ?? null,
+      system: angioSystem,
+      basinLabel,
+      caseId: sceneCaseId,
+      caseTitle: CORONARY_CASES[sceneCaseId].shortTitle,
+    });
+    setIsCompareSplit(true);
+  }, [angioSystem, liveAngles, formattedLive.full, nearestProj, sceneCaseId]);
+
+  const handleSaveExerciseReference = useCallback(() => {
+    const view: TrainingAngiographyView = {
+      laoDeg: Math.round(liveAngles.laoDeg),
+      cranDeg: Math.round(liveAngles.cranDeg),
+      system: angioSystem,
+    };
+    const imageDataUrl = captureSnapshotRef.current?.();
+    if (imageDataUrl) {
+      const basinLabel =
+        angioSystem === 'LCA' ? 'ЛКА' : angioSystem === 'RCA' ? 'ПКА' : 'Оба';
+      setSavedReference({
+        imageDataUrl,
+        angles: { laoDeg: view.laoDeg, cranDeg: view.cranDeg },
+        anglesText: formattedLive.full,
+        projectionLabel: nearestProj?.shortLabel ?? null,
+        system: angioSystem,
+        basinLabel,
+        caseId: sceneCaseId,
+        caseTitle: CORONARY_CASES[sceneCaseId].shortTitle,
+      });
+    }
+    exercise?.onSaveReference?.(view);
+  }, [angioSystem, liveAngles, formattedLive.full, nearestProj, sceneCaseId, exercise]);
+
+  const mobileCaseControls = props.mobileCaseControls;
+  const mobileExerciseHint = useMemo(() => {
+    if (!exercise) return '';
+    if (exercise.requireTwoViews) {
+      if (exercise.revealed) return 'Разбор КАГ · оценка двух ракурсов';
+      if (!exercise.referenceView && !savedView) {
+        return 'Шаг 1: бассейн → Болюс → Сохранить ракурс 1';
+      }
+      if (!exercise.referenceView && savedView) {
+        return 'Ракурс 1 контрастирован — нажмите «Сохранить ракурс 1»';
+      }
+      if (!savedView) return 'Смените угол ≥ 15° и нажмите «Болюс»';
+      return 'Два ракурса сохранены — перейдите к ответу';
+    }
+    if (exercise.revealed) return 'Разбор КАГ · место обрыва контраста раскрыто';
+    if (!savedView) return 'Задание: выберите бассейн → Болюс → точка обрыва';
+    if (!exercise.selected) return 'Контраст введён — укажите точку обрыва на сосуде';
+    return 'Точка выбрана — перейдите к ответу';
+  }, [exercise, savedView]);
+
+  const mobileProjectionPanel = useMobileAngio && mobileOverlay === 'projection' && (
+    <div
+      className={
+        isLowLandscapeAngio
+          ? 'syngo-card flex flex-col gap-1.5 p-2 text-[11px]'
+          : 'syngo-panel max-h-[34dvh] shrink-0 space-y-2 overflow-y-auto border-t px-2.5 py-2 text-[11px]'
+      }
+    >
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="font-bold text-slate-800 dark:text-slate-100">
+          {activeProjInfo.title}
+        </span>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => selectProjection(PROJECTION_MAP.ap)}
+            className="syngo-btn flex min-h-[36px] items-center gap-1 px-2 text-[11px] font-bold"
+          >
+            <RotateCcw className="h-3 w-3" />
+            AP 0°
+          </button>
+          <button
+            type="button"
+            onClick={() => setRecenterNonce((n) => n + 1)}
+            className="syngo-btn flex min-h-[36px] items-center gap-1 px-2 text-[11px] font-bold"
+          >
+            <Crosshair className="h-3 w-3" />
+            Центр
+          </button>
+          <button
+            type="button"
+            onClick={closeMobileOverlay}
+            aria-label="Закрыть выбор проекции"
+            className="syngo-btn flex min-h-[44px] min-w-[44px] items-center justify-center px-2 text-[11px] font-bold"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-2">
+          <span className="w-[66px] shrink-0 text-[10.5px] font-bold text-slate-700 dark:text-slate-200">
+            RAO / LAO
+          </span>
+          <input
+            type="range"
+            aria-label="Мобильный поворот С-дуги RAO / LAO"
+            min={-60}
+            max={90}
+            step={1}
+            value={Math.max(-60, Math.min(90, liveAngles.laoDeg))}
+            onChange={(e) => handleSliderChange({ laoDeg: Number(e.target.value) })}
+            className="h-6 min-w-0 flex-1 cursor-pointer accent-sky-600 dark:accent-sky-400"
+          />
+          <span className="w-12 shrink-0 text-right font-mono font-bold text-slate-900 dark:text-white">
+            {formattedLive.horiz.replace(' (задн.)', '')}
+          </span>
+        </label>
+
+        <label className="flex items-center gap-2">
+          <span className="w-[66px] shrink-0 text-[10.5px] font-bold text-slate-700 dark:text-slate-200">
+            CAU / CRA
+          </span>
+          <input
+            type="range"
+            aria-label="Мобильный наклон С-дуги CAU / CRA"
+            min={-45}
+            max={45}
+            step={1}
+            value={Math.max(-45, Math.min(45, liveAngles.cranDeg))}
+            onChange={(e) => handleSliderChange({ cranDeg: Number(e.target.value) })}
+            className="h-6 min-w-0 flex-1 cursor-pointer accent-rose-600 dark:accent-rose-400"
+          />
+          <span className="w-12 shrink-0 text-right font-mono font-bold text-slate-900 dark:text-white">
+            {formattedLive.vert}
+          </span>
+        </label>
+      </div>
+
+      {(!exercise || exercise.revealed) && (
+        <button
+          type="button"
+          onClick={handleOptimalForCase}
+          className="syngo-btn-red w-full min-h-[38px] px-2.5 text-[11px] font-bold"
+        >
+          Оптимум для ИСА: {optimalProjTitle}
+        </button>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-sky-800 dark:text-sky-300">
+            ЛКА:
+          </span>
+          {lcaProjections.map((p) => {
+            const active = nearestProj?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => selectProjection(p)}
+                className={`${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[38px] px-2 text-[11px]`}
+              >
+                {p.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-[10px] font-extrabold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+            ПКА:
+          </span>
+          {rcaProjections.map((p) => {
+            const active = nearestProj?.id === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => selectProjection(p)}
+                className={`${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[38px] px-2 text-[11px]`}
+              >
+                {p.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
 
   const syngoToggleBtn = (active: boolean) =>
     `${active ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} px-2 py-0.5`;
@@ -1805,15 +2171,190 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
         isSidebarLayout
           ? `syngo-panel flex w-full shrink-0 flex-col gap-2 overflow-y-auto border-t p-2 ${
               isFullscreen ? 'max-md:max-h-[34dvh]' : 'max-md:max-h-[24dvh]'
-            } md:w-72 md:max-h-none md:border-l md:border-t-0 md:p-3 lg:w-80 xl:w-96`
+            } md:w-72 md:max-h-none md:border-l md:border-t-0 md:p-2.5 lg:w-80 xl:w-[340px]`
           : isSyngo
             ? 'syngo-panel space-y-2 border-t p-2.5'
             : 'space-y-2 border-t border-slate-100 bg-slate-50/90 p-2.5 dark:border-slate-800 dark:bg-slate-900/70'
       }
     >
+      {isDesktopAngioConsole && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            {!exercise && (
+              <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchMode('anatomy')}
+                  className="syngo-btn px-2 py-0.5 font-bold"
+                >
+                  Анатомия 3D
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSwitchMode('angio')}
+                  className="syngo-btn-active flex items-center gap-1 px-2 py-0.5 font-bold"
+                >
+                  <Radiation className="h-3 w-3" />
+                  КАГ (С-дуга)
+                </button>
+              </div>
+            )}
+
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                activeLesionType === 'none' || props.reperfused
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : activeLesionType === 'occlusion'
+                    ? 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                    : 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              {activeLesionType === 'none'
+                ? 'Норма TIMI 3'
+                : props.reperfused
+                  ? 'ЧКВ · Стент · TIMI 3'
+                  : activeLesionType === 'occlusion'
+                    ? 'Окклюзия · TIMI 0'
+                    : activeLesionType === 'subocclusion'
+                      ? 'Субокклюзия · TIMI 1–2'
+                      : 'Крит. стеноз · TIMI 2–3'}
+            </span>
+
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? 'Свернуть (Esc)' : 'Во весь экран'}
+              className={`flex items-center gap-1 px-2 py-0.5 text-[10.5px] font-bold ${
+                isFullscreen ? 'syngo-btn-blue' : 'syngo-btn'
+              }`}
+            >
+              {isFullscreen ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
+              {isFullscreen ? 'Свернуть' : 'Полный экран'}
+            </button>
+          </div>
+
+          <div>
+            <span className="syngo-tab">Контрастирование и сравнение</span>
+            <div className="syngo-card space-y-1.5 p-2 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <div className="syngo-inset flex shrink-0 gap-0.5 p-0.5">
+                  {(['LCA', 'RCA', 'BOTH'] as AngioSystem[]).map((sys) => (
+                    <button
+                      key={sys}
+                      type="button"
+                      onClick={() => setAngioSystem(sys)}
+                      className={`px-2 py-1 text-[11px] font-bold ${
+                        angioSystem === sys ? 'syngo-btn-active' : 'syngo-btn'
+                      }`}
+                    >
+                      {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Оба'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleBolus}
+                  disabled={!loaded}
+                  title="Анимация заполнения контрастом от устья до зоны окклюзии"
+                  className="syngo-btn-blue flex flex-1 items-center justify-center gap-1 px-2.5 py-1 text-[11px] font-bold"
+                >
+                  <Play aria-hidden="true" className="h-3 w-3 text-white" />
+                  Болюс
+                </button>
+              </div>
+
+              {canCompareSideBySide && (
+                <div className="space-y-1 border-t border-slate-300/60 pt-1.5 dark:border-slate-700/70">
+                  {!isDesktopCompareActive ? (
+                    <div className="flex flex-wrap gap-1">
+                      <button
+                        type="button"
+                        disabled={!loaded}
+                        onClick={handleCaptureForCompare}
+                        className="syngo-btn flex flex-1 items-center justify-center gap-1 px-2 py-1 text-[10.5px] font-bold"
+                      >
+                        <Camera className="h-3 w-3" />
+                        Сохранить для сравнения
+                      </button>
+                      {savedReference && (
+                        <button
+                          type="button"
+                          onClick={() => setIsCompareSplit(true)}
+                          className="syngo-btn-active flex items-center gap-1 px-2 py-1 text-[10.5px] font-bold"
+                        >
+                          <Columns2 className="h-3 w-3" />
+                          Показать сравнение
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          disabled={!loaded}
+                          onClick={handleCaptureForCompare}
+                          className="syngo-btn flex flex-1 items-center justify-center gap-1 px-2 py-1 text-[10.5px] font-bold"
+                        >
+                          <Camera className="h-3 w-3" />
+                          Обновить референс
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setIsCompareSplit(false)}
+                          className="syngo-btn-red flex items-center gap-1 px-2 py-1 text-[10.5px] font-bold"
+                        >
+                          <X className="h-3 w-3" />
+                          Выйти из сравнения
+                        </button>
+                      </div>
+                      {savedReference && (
+                        <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                          Референс: {savedReference.basinLabel} · {savedReference.anglesText}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {canPlaceStenosis && (
+                <label className="flex items-center justify-between gap-2 border-t border-slate-300/60 pt-1.5 text-[11px] font-semibold dark:border-slate-700/70">
+                  <span className="shrink-0">Точка стеноза</span>
+                  <select
+                    aria-label="Точка стеноза на КАГ"
+                    value={pointOverride ?? ''}
+                    onChange={(e) => chooseStenosisPoint(e.target.value as CaseId)}
+                    className="syngo-select min-w-0 flex-1 px-2 py-0.5 text-[11px]"
+                  >
+                    <option value="">По сценарию · {ARTERY_LABELS[landmarks[props.activeCaseId]!.mesh].shortRu}</option>
+                    {stenosisPoints.map((id) => (
+                      <option key={id} value={id}>
+                        {ARTERY_LABELS[landmarks[id]!.mesh].shortRu}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {isSidebarLayout && showCArmHud && (
         <div className="hidden md:block">
-          <span className="syngo-tab">С-дуга (ЭОП)</span>
+          <div className="flex items-center justify-between">
+            <span className="syngo-tab">С-дуга (ЭОП)</span>
+            {isDesktopAngioConsole && (
+              <button
+                type="button"
+                onClick={() => setShowCArmHud((v) => !v)}
+                className="text-[10px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+              >
+                Скрыть схему
+              </button>
+            )}
+          </div>
           <div className="syngo-card flex justify-center p-2">
             <CArmDiagram angles={liveAngles} dark compact onAnglesChange={handleSliderChange} />
           </div>
@@ -1983,6 +2524,85 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
         </div>
       </div>}
 
+      {isDesktopAngioConsole && (
+        <div>
+          <span className="syngo-tab">Инструменты кадра</span>
+          <div className="syngo-card flex flex-wrap gap-1 p-1.5 text-[10.5px]">
+            <button
+              type="button"
+              onClick={() => setShowFluoroLandmarks((v) => !v)}
+              title="Показать или скрыть позвоночник, грудную клетку, лёгкие и диафрагму"
+              className={syngoToggleBtn(showFluoroLandmarks)}
+            >
+              Ориентиры
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowCatheter((v) => !v)}
+              title="Диагностический катетер в устье коронарной артерии (правый трансрадиальный доступ, RRA)"
+              className={syngoToggleBtn(showCatheter)}
+            >
+              Катетер
+            </button>
+            {!exercise && (
+              <button
+                type="button"
+                onClick={cycleLabelMode}
+                title="Переключить режим подписей артерий"
+                className={`flex items-center gap-1 ${syngoToggleBtn(labelMode !== 'off')}`}
+              >
+                {labelMode === 'off' ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                {labelMode === 'active'
+                  ? 'Подпись'
+                  : labelMode === 'off'
+                    ? 'Подписи выкл.'
+                    : 'Все подписи'}
+              </button>
+            )}
+            {!exercise && (
+              <button
+                type="button"
+                onClick={() => setShowDistalGhost((v) => !v)}
+                title="Показать бледный контур сосуда дистальнее тромба"
+                className={syngoToggleBtn(showDistalGhost)}
+              >
+                Контур дист.
+              </button>
+            )}
+            {!exercise && activeLesionType === 'occlusion' && !props.reperfused && (
+              <button
+                type="button"
+                onClick={cycleRentropGrade}
+                title={`${RENTROP_DESCRIPTIONS[rentropGrade].short}: ${RENTROP_DESCRIPTIONS[rentropGrade].detail}`}
+                className={syngoToggleBtn(rentropGrade > 0)}
+              >
+                {RENTROP_DESCRIPTIONS[rentropGrade].short}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowEcgStrip((v) => !v)}
+              title={showEcgStrip ? 'Скрыть мини-ЭКГ внизу экрана' : 'Показать мини-ЭКГ внизу экрана'}
+              className={`flex items-center gap-1 ${syngoToggleBtn(showEcgStrip)}`}
+            >
+              <Activity className="h-3 w-3" />
+              ЭКГ
+            </button>
+            {!showCArmHud && (
+              <button
+                type="button"
+                onClick={() => setShowCArmHud(true)}
+                title="Показать схему положения С-дуги"
+                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-semibold"
+              >
+                <Compass className="h-3 w-3" />
+                С-дуга
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {!exercise && !isCompactAnatomy && (
         <ProjectionGuide
           activeProjInfo={activeProjInfo}
@@ -1993,6 +2613,72 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           onSelectProjection={selectProjection}
         />
       )}
+
+      {isDesktopAngioConsole && (
+        <div className="rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+          <button
+            type="button"
+            aria-expanded={showDesktopTechParams}
+            onClick={() => setShowDesktopTechParams((v) => !v)}
+            className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] font-bold text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white"
+          >
+            <span className="flex items-center gap-1.5">
+              <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+              Технические параметры
+            </span>
+            {showDesktopTechParams ? (
+              <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+            )}
+          </button>
+
+          {showDesktopTechParams && (
+            <div className="space-y-2 border-t border-slate-100 px-2.5 py-2 text-[11px] dark:border-slate-800">
+              <div className="flex items-center justify-between gap-1 font-mono text-[10.5px] text-slate-600 dark:text-slate-300">
+                <span>1024 × 1024 · 15 f/s · HFS</span>
+                <span>WC 50 [W 3706] · WB 3100 [C 1687]</span>
+              </div>
+              <div className="flex items-center justify-between gap-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+                <span>FLEX · EE 0% · AB 0%</span>
+                <button
+                  type="button"
+                  onClick={() => setShowDetectorTechInfo((v) => !v)}
+                  className={syngoToggleBtn(showDetectorTechInfo)}
+                >
+                  Показать на кадре
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleNextCineFrame(-1)}
+                  className="syngo-btn px-1.5 py-1 font-bold"
+                >
+                  Кадр -1
+                </button>
+                <div className="syngo-inset flex items-center justify-center font-mono font-bold">
+                  {cineFrame}/{TOTAL_CINE_FRAMES}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleNextCineFrame(1)}
+                  className="syngo-btn px-1.5 py-1 font-bold"
+                >
+                  Кадр +1
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBolus}
+                  className="syngo-btn-blue px-1.5 py-1 font-bold"
+                >
+                  Повтор
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 
@@ -2000,14 +2686,52 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
     <div
       ref={rootRef}
       className={`flex flex-col ${
-        isFullscreen
-          ? 'fixed inset-0 z-50 h-[100dvh] w-full max-w-full overflow-hidden bg-slate-950'
-          : props.fillContainer
-            ? 'syngo-panel h-full min-h-0 min-w-0 max-w-full overflow-hidden rounded-md border shadow-sm transition-colors'
-            : 'syngo-panel min-w-0 max-w-full rounded-md border shadow-sm transition-colors'
+        isFullscreen || isMobileExpanded
+          ? 'fixed inset-0 z-50 h-[100dvh] w-full max-w-full overflow-hidden bg-[#090b0f] pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]'
+          : useMobileAngio && props.fillContainer
+            ? 'syngo-panel h-full min-h-0 min-w-0 max-w-full overflow-hidden transition-colors'
+            : props.fillContainer
+              ? 'syngo-panel h-full flex-1 min-h-0 min-w-0 max-w-full overflow-hidden rounded-md border shadow-sm transition-colors'
+              : 'syngo-panel min-w-0 max-w-full rounded-md border shadow-sm transition-colors'
       }`}
     >
-      {/* Шапка 3D-окна */}
+      {/* Мобильная верхняя строка (портрет С-дуги; в низком альбомном режиме и расширенном кадре скрыта) */}
+      {useMobileAngio && !isLowLandscapeAngio && !isMobileExpanded && (
+        <div className="syngo-panel flex shrink-0 items-center justify-between gap-2 border-b px-2 py-1">
+          {!exercise && mobileCaseControls ? (
+            <>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Radiation className="h-4 w-4 shrink-0 text-red-700 dark:text-red-400" />
+                <span className="text-xs font-extrabold tracking-tight text-slate-900 dark:text-slate-100">
+                  С-дуга
+                </span>
+              </div>
+              <div className="flex min-w-0 items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Выбрать случай"
+                  aria-expanded={mobileOverlay === 'case'}
+                  onClick={() => toggleMobileOverlay('case')}
+                  className="syngo-btn flex min-h-[44px] max-w-[210px] items-center gap-1 px-2.5 text-xs font-bold"
+                >
+                  <span className="truncate">Случай · {mobileCaseControls.shortCaseLabel}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                </button>
+                {mobileCaseControls.settingsButton}
+              </div>
+            </>
+          ) : (
+            <div className="flex min-h-[40px] w-full items-center justify-between gap-2 text-xs">
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {mobileExerciseHint}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Настольная шапка 3D-окна (в Анатомии 3D и встроенной тренировке; в настольной консоли КАГ объединена с правой панелью) */}
+      {!useMobileAngio && !isDesktopAngioConsole && (
       <div className="syngo-panel flex flex-wrap items-center justify-between gap-1.5 border-b px-2 py-1.5 sm:gap-2 sm:px-3 sm:py-2">
         {!exercise && <div className="flex flex-wrap items-center gap-2">
           <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
@@ -2066,7 +2790,7 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                       angioSystem === sys ? 'syngo-btn-active' : 'syngo-btn'
                     }`}
                   >
-                    {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Обе'}
+                    {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Оба'}
                   </button>
                 ))}
               </div>
@@ -2080,6 +2804,20 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 <Play className="h-3 w-3 text-white" />
                 Болюс
               </button>
+              {exercise?.requireTwoViews && !exercise.revealed && (
+                <button
+                  type="button"
+                  onClick={handleSaveExerciseReference}
+                  disabled={!loaded || !savedView}
+                  title="Зафиксировать текущий контрастированный кадр как ракурс 1 для сравнения"
+                  className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+                    exercise.referenceView ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  <Camera className="h-3 w-3" />
+                  {exercise.referenceView ? 'Обновить ракурс 1' : 'Сохранить ракурс 1'}
+                </button>
+              )}
               {!exercise && <button
                 type="button"
                 onClick={() => setShowDistalGhost((v) => !v)}
@@ -2206,8 +2944,9 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           </button>
         </div>
       </div>
+      )}
 
-      {canPlaceStenosis && <label className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs font-semibold">
+      {!useMobileAngio && !isDesktopAngioConsole && canPlaceStenosis && <label className="flex flex-wrap items-center gap-2 px-3 pt-2 text-xs font-semibold">
         Точка стеноза на КАГ
         <select aria-label="Точка стеноза на КАГ" value={pointOverride ?? ''} onChange={e => chooseStenosisPoint(e.target.value as CaseId)}
           className="rounded-md border border-slate-300 bg-white px-2 py-1 dark:border-slate-600 dark:bg-slate-800">
@@ -2215,23 +2954,45 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
           {stenosisPoints.map(id => <option key={id} value={id}>{ARTERY_LABELS[landmarks[id]!.mesh].shortRu}</option>)}
         </select>
       </label>}
-      {!exercise && !isFullscreen && !props.fillContainer && <p className="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400">{pointOverride
+      {!useMobileAngio && !exercise && !isFullscreen && !props.fillContainer && <p className="px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400">{pointOverride
         ? 'КАГ показывает выбранную точку стеноза. ЭКГ и схема AHA относятся к исходному сценарию.'
         : '3D показывает поражённые сосуды; зоны миокарда — на схеме AHA.'}{props.dominance === 'left' ? ' Левый тип показан условно: форма сосудов фиксирована.' : ''}</p>}
-      {/* Рабочая область: 3D-окно / квадратный детектор 1:1 + панель управления (снизу на портрете или справа на ландшафте/десктопе в полном экране КАГ) */}
-      <div className={isSidebarLayout ? 'flex min-h-0 flex-1 flex-col md:flex-row' : isFullscreen || props.fillContainer ? 'flex min-h-0 flex-1 flex-col' : 'flex flex-col'}>
+      {/* Рабочая область: 3D-окно / квадратный детектор 1:1 + панель управления */}
+      <div
+        className={
+          isLowLandscapeAngio
+            ? 'flex min-h-0 flex-1 flex-row'
+            : isSidebarLayout && !useMobileAngio
+              ? 'flex min-h-0 flex-1 flex-col md:flex-row'
+              : isFullscreen || isMobileExpanded || props.fillContainer
+                ? 'flex min-h-0 flex-1 flex-col'
+                : 'flex flex-col'
+        }
+      >
         {/* Внешнее поле ангиографа / анатомического окна */}
         <div
           style={viewMode === 'angio' ? { containerType: 'size' } : undefined}
           className={`relative flex items-center justify-center overflow-hidden ${
-            isFullscreen || props.fillContainer ? 'min-h-0 flex-1' : 'h-[360px] flex-none sm:h-[460px]'
+            useMobileAngio
+              ? isMobileExpanded || props.fillContainer || isFullscreen
+                ? 'min-h-0 flex-1'
+                : 'aspect-square w-full max-h-[62dvh] flex-none'
+              : isFullscreen || props.fillContainer
+                ? viewMode === 'anatomy' && !isFullscreen
+                  ? 'min-h-[320px] flex-1 lg:min-h-0'
+                  : 'min-h-0 flex-1'
+                : 'h-[360px] flex-none sm:h-[460px]'
           } ${
             viewMode === 'angio'
-              ? 'bg-[#090b0f] p-0 sm:p-2'
+              ? useMobileAngio
+                ? 'bg-[#090b0f] p-0'
+                : isDesktopCompareActive
+                  ? 'gap-3 bg-[#090b0f] p-2'
+                  : 'bg-[#090b0f] p-0 sm:p-2'
               : 'bg-gradient-to-b from-slate-100 via-slate-50 to-slate-200 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900'
           }`}
         >
-          {/* Контейнер рамки ангиографа Siemens AXIOM-Artis */}
+          {/* Контейнер рамки ангиографа Siemens AXIOM-Artis (Живой кадр — всегда первый дочерний узел!) */}
           <div
             className={
               viewMode === 'angio'
@@ -2242,16 +3003,27 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             {/* 3D Canvas + Флюороскопический детектор 1:1 в рамке */}
             <div
               ref={canvasContainerRef}
+              data-angio-detector={viewMode === 'angio' ? 'true' : undefined}
               onContextMenu={(e) => e.preventDefault()}
               style={
                 viewMode === 'angio'
-                  ? {
-                      width: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
-                      height: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
-                    }
+                  ? useMobileAngio
+                    ? {
+                        width: 'min(calc(100cqw - 4px), calc(100cqh - 4px))',
+                        height: 'min(calc(100cqw - 4px), calc(100cqh - 4px))',
+                      }
+                    : isDesktopCompareActive
+                      ? {
+                          width: 'min(calc((100cqw - 56px) / 2), calc(100cqh - 16px))',
+                          height: 'min(calc((100cqw - 56px) / 2), calc(100cqh - 16px))',
+                        }
+                      : {
+                          width: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
+                          height: 'min(calc(100cqw - 24px), calc(100cqh - 8px))',
+                        }
                   : undefined
               }
-              className={`relative overflow-hidden ${
+              className={`relative touch-none overflow-hidden ${
                 viewMode === 'angio'
                   ? 'fluoro-viewport bg-[#cecece] shadow-[inset_0_0_16px_rgba(0,0,0,0.45)]'
                   : 'h-full w-full'
@@ -2296,11 +3068,56 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 />
               )}
 
-              {/* HUD внутри детектора: в КАГ — чистый OSD Siemens AXIOM-Artis, в анатомии — компактная карточка */}
+              {/* HUD внутри детектора: в мобильной КАГ — минимальный HUD по углам, на десктопе — полный OSD Siemens AXIOM-Artis */}
               {viewMode === 'angio' ? (
+                useMobileAngio ? (
+                  <>
+                    <div className="pointer-events-none absolute left-2 top-1.5 z-20 font-mono text-[11px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)]">
+                      <div className="font-extrabold tracking-tight">{formattedLive.full}</div>
+                      {rentropGrade > 0 && activeLesionType === 'occlusion' && !props.reperfused && (
+                        <div className="mt-0.5 text-[10px] font-semibold text-amber-200">
+                          Rentrop {rentropGrade} (донор: {donorSystem === 'RCA' ? 'ПКА' : 'ЛКА'})
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pointer-events-none absolute right-2 top-1.5 z-20 text-right font-mono text-[11px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)]">
+                      <div className="font-bold">
+                        {cineFrame}/{TOTAL_CINE_FRAMES}
+                      </div>
+                      {showDetectorTechInfo && (
+                        <div className="mt-0.5 space-y-0.5 text-[9px] text-slate-100/90">
+                          <div>{exercise ? 'Учебный случай' : CORONARY_CASES[props.activeCaseId].shortTitle}</div>
+                          <div>1024×1024 · 15 f/s · HFS</div>
+                          <div>WC 50 · WB 3100</div>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      aria-label={isMobileExpanded ? 'Свернуть ангиограмму' : 'Развернуть ангиограмму'}
+                      onClick={() => (isMobileExpanded ? closeMobileOverlay() : openMobileOverlay('expanded'))}
+                      className={`absolute right-1.5 z-20 flex h-11 w-11 items-center justify-center rounded-md border border-slate-400/50 bg-slate-950/75 text-white shadow-md backdrop-blur-sm active:bg-slate-800 ${
+                        showEcgStrip ? 'bottom-[48px]' : 'bottom-1.5'
+                      }`}
+                    >
+                      {isMobileExpanded ? (
+                        <Minimize2 className="h-5 w-5" />
+                      ) : (
+                        <Maximize2 className="h-5 w-5" />
+                      )}
+                    </button>
+                  </>
+                ) : (
                 <>
                   <div className="pointer-events-none absolute left-2 top-1.5 z-20 font-mono text-[9.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:left-2.5 sm:top-2 sm:text-[11px]">
                     <div className="font-bold tracking-wide">
+                      {isDesktopCompareActive && (
+                        <span className="mr-1.5 rounded bg-sky-700/90 px-1 py-0.5 text-[9.5px] text-white">
+                          ЖИВОЙ КАДР · {angioSystem === 'LCA' ? 'ЛКА' : angioSystem === 'RCA' ? 'ПКА' : 'Оба'}
+                        </span>
+                      )}
                       {exercise ? 'КАГ · Учебный случай' : CORONARY_CASES[props.activeCaseId].shortTitle}
                     </div>
                     <div className="text-slate-100/90">
@@ -2308,14 +3125,18 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                     </div>
                   </div>
 
-                  <div className="pointer-events-none absolute left-1/2 top-1.5 z-20 -translate-x-1/2 font-mono text-[10px] font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] sm:top-2 sm:text-xs">
-                    H
-                  </div>
+                  {showDetectorTechInfo && (
+                    <>
+                      <div className="pointer-events-none absolute left-1/2 top-1.5 z-20 -translate-x-1/2 font-mono text-[10px] font-bold text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] sm:top-2 sm:text-xs">
+                        H
+                      </div>
 
-                  <div className="pointer-events-none absolute right-2 top-1.5 z-20 text-right font-mono text-[9.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:right-2.5 sm:top-2 sm:text-[11px]">
-                    <div className="font-semibold">НЕ-СИМЕНС А2</div>
-                    <div className="text-slate-100/90">HFS</div>
-                  </div>
+                      <div className="pointer-events-none absolute right-2 top-1.5 z-20 text-right font-mono text-[9.5px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:right-2.5 sm:top-2 sm:text-[11px]">
+                        <div className="font-semibold">НЕ-СИМЕНС А2</div>
+                        <div className="text-slate-100/90">HFS</div>
+                      </div>
+                    </>
+                  )}
 
                   <div
                     className={`pointer-events-none absolute right-2 z-20 text-right font-mono text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] leading-[1.15] sm:right-2.5 sm:leading-[1.2] ${
@@ -2330,15 +3151,20 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                         Rentrop {rentropGrade} (донор: {donorSystem === 'RCA' ? 'ПКА' : 'ЛКА'})
                       </div>
                     )}
-                    <div className="text-[9.5px] font-semibold sm:text-xs">1024 X 1024</div>
-                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">EE 0%</div>
-                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">AB 0%</div>
-                    <div className="h-0.5 sm:h-1.5" />
-                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">FLEX</div>
-                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">WC&nbsp;&nbsp;&nbsp;&nbsp;50 [W 3706]</div>
-                    <div className="text-[8.5px] text-slate-200/90 font-medium sm:text-[9.5px]">WB&nbsp;&nbsp;3100 [C 1687]</div>
+                    {showDetectorTechInfo && (
+                      <>
+                        <div className="text-[9.5px] font-semibold sm:text-xs">1024 X 1024</div>
+                        <div className="text-[8.5px] font-medium text-slate-200/90 sm:text-[9.5px]">EE 0%</div>
+                        <div className="text-[8.5px] font-medium text-slate-200/90 sm:text-[9.5px]">AB 0%</div>
+                        <div className="h-0.5 sm:h-1.5" />
+                        <div className="text-[8.5px] font-medium text-slate-200/90 sm:text-[9.5px]">FLEX</div>
+                        <div className="text-[8.5px] font-medium text-slate-200/90 sm:text-[9.5px]">WC&nbsp;&nbsp;&nbsp;&nbsp;50 [W 3706]</div>
+                        <div className="text-[8.5px] font-medium text-slate-200/90 sm:text-[9.5px]">WB&nbsp;&nbsp;3100 [C 1687]</div>
+                      </>
+                    )}
                   </div>
                 </>
+                )
               ) : (
                 <div className="pointer-events-none absolute left-2.5 top-2.5 z-20 flex flex-col gap-1">
                   <div className="rounded-lg border border-slate-200 bg-white/95 px-2.5 py-1.5 text-slate-800 shadow-sm dark:border-slate-700 dark:bg-slate-900/95 dark:text-slate-100">
@@ -2373,9 +3199,10 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
                 recenterNonce={recenterNonce}
                 instantMove={instantMove}
                 onAnglesLiveChange={handleAnglesLiveChange}
+                captureSnapshotRef={captureSnapshotRef}
               />
 
-              {!showEcgStrip && (
+              {!showEcgStrip && !useMobileAngio && (
                 <div
                   className={`pointer-events-none absolute bottom-1.5 left-2 z-20 hidden max-w-[50%] rounded-md px-1.5 py-0.5 text-[9.5px] sm:block ${
                     viewMode === 'angio'
@@ -2401,8 +3228,8 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               )}
             </div>
 
-            {/* Правая полоса рамки с двумя кнопками Artis в нижнем углу: покадровая перемотка [▼] и запуск серии [⮛] */}
-            {viewMode === 'angio' && (
+            {/* Правая полоса рамки с двумя кнопками Artis в нижнем углу (только на десктопе) */}
+            {viewMode === 'angio' && !useMobileAngio && (
               <div
                 className="flex w-[16px] flex-none flex-col justify-end border-l border-black/80 bg-[#0f1218] select-none"
                 onWheel={(e) => {
@@ -2441,8 +3268,8 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
             )}
           </div>
 
-          {/* Двухосевая схема С-дуги вне боковой панели */}
-          {showCArmHud && !isSidebarLayout && (
+          {/* Двухосевая схема С-дуги вне боковой панели (только на десктопе) */}
+          {showCArmHud && !isSidebarLayout && !useMobileAngio && (
             <div
               className={`pointer-events-none absolute z-20 hidden sm:block ${
                 viewMode === 'angio' ? 'right-2.5 top-11' : 'right-2.5 top-2.5'
@@ -2455,11 +3282,609 @@ const Heart3DComponent: React.FC<Heart3DProps> = (props) => {
               />
             </div>
           )}
+
+          {/* Сохранённая проекция (Референс) слева в режиме сравнения на широком мониторе */}
+          {isDesktopCompareActive && savedReference && (
+            <div
+              className="order-first relative inline-flex items-stretch justify-center rounded-[2px] border border-amber-500/45 bg-[#0c0e14] p-[1.5px] shadow-[0_0_36px_rgba(0,0,0,0.9)] ring-1 ring-black"
+            >
+              <div
+                data-angio-reference="true"
+                style={{
+                  width: 'min(calc((100cqw - 56px) / 2), calc(100cqh - 16px))',
+                  height: 'min(calc((100cqw - 56px) / 2), calc(100cqh - 16px))',
+                }}
+                className="fluoro-viewport relative overflow-hidden bg-[#cecece] shadow-[inset_0_0_16px_rgba(0,0,0,0.45)]"
+              >
+                <img
+                  src={savedReference.imageDataUrl}
+                  alt="Сохранённая проекция КАГ"
+                  className="pointer-events-none h-full w-full select-none object-contain"
+                />
+                <div
+                  aria-hidden="true"
+                  className="fluoro-detector pointer-events-none absolute inset-0 z-[1] overflow-hidden"
+                  data-live="false"
+                />
+                <div className="pointer-events-none absolute left-2 top-1.5 z-20 font-mono text-[10px] leading-tight text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:left-2.5 sm:top-2 sm:text-[11px]">
+                  <div className="inline-block rounded bg-amber-700/90 px-1.5 py-0.5 text-[9.5px] font-bold tracking-wide text-white">
+                    РЕФЕРЕНС · {savedReference.basinLabel}
+                  </div>
+                  <div className="mt-0.5 font-bold text-slate-100">
+                    {savedReference.caseTitle}
+                  </div>
+                </div>
+                <div className="pointer-events-none absolute bottom-1.5 right-2 z-20 text-right font-mono text-white [text-shadow:0_1px_2px_rgba(0,0,0,0.95),0_0_2px_rgba(0,0,0,0.9)] sm:bottom-2 sm:right-2.5">
+                  <div className="text-[11px] font-extrabold tracking-tight sm:text-sm">
+                    {savedReference.anglesText}
+                  </div>
+                  {savedReference.projectionLabel && (
+                    <div className="text-[9.5px] font-semibold text-amber-200 sm:text-[10.5px]">
+                      {savedReference.projectionLabel}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
+        {/* Сохранённый ракурс 1 в учебном задании на два ракурса КАГ */}
+        {exercise?.requireTwoViews && (exercise.referenceView || savedReference) && (() => {
+          const refAngleText = exercise.referenceView
+            ? formatCArmAngles({
+                laoDeg: exercise.referenceView.laoDeg,
+                cranDeg: exercise.referenceView.cranDeg,
+              }).full
+            : savedReference!.anglesText;
+          const refBasin = exercise.referenceView
+            ? exercise.referenceView.system === 'LCA'
+              ? 'ЛКА'
+              : exercise.referenceView.system === 'RCA'
+                ? 'ПКА'
+                : 'Оба'
+            : savedReference!.basinLabel;
+          return (
+            <div
+              data-exercise-reference="true"
+              className="syngo-card mx-2 mb-1.5 flex items-center gap-2.5 border-l-4 border-l-amber-500 px-2.5 py-1.5 text-xs"
+            >
+              {savedReference?.imageDataUrl && (
+                <img
+                  src={savedReference.imageDataUrl}
+                  alt="Сохранённый ракурс 1"
+                  className="h-14 w-14 shrink-0 rounded border border-slate-500/50 bg-[#090b0f] object-contain"
+                />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-amber-800 dark:text-amber-300">
+                  Сохранённый ракурс 1 · {refBasin} · {refAngleText}
+                </div>
+                <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                  {savedView
+                    ? `Текущий ракурс 2: ${formattedLive.full}`
+                    : 'Поверните С-дугу минимум на 15° и нажмите «Болюс» для фиксации второго ракурса.'}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
+
         {/* Нижняя или боковая панель управления С-дугой, проекциями и справочником */}
-        {controlsPanel}
+        {!useMobileAngio ? (
+          controlsPanel
+        ) : !isMobileExpanded ? (
+          isLowLandscapeAngio ? (
+            <aside className="syngo-panel flex w-[252px] shrink-0 flex-col gap-1.5 overflow-y-auto border-l p-1.5 pr-[calc(0.375rem+env(safe-area-inset-right,0px))] sm:w-[268px]">
+              {!exercise && mobileCaseControls ? (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Выбрать случай"
+                    aria-expanded={mobileOverlay === 'case'}
+                    onClick={() => toggleMobileOverlay('case')}
+                    className="syngo-btn flex min-h-[44px] min-w-0 flex-1 items-center justify-between gap-1 px-2 text-xs font-bold"
+                  >
+                    <span className="truncate">Случай · {mobileCaseControls.shortCaseLabel}</span>
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  </button>
+                  {mobileCaseControls.settingsButton}
+                </div>
+              ) : (
+                <div className="syngo-card px-2 py-1.5 text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                  {mobileExerciseHint}
+                </div>
+              )}
+
+              <div className="syngo-card grid grid-cols-3 gap-1 p-0.5">
+                {(['LCA', 'RCA', 'BOTH'] as AngioSystem[]).map((sys) => (
+                  <button
+                    key={sys}
+                    type="button"
+                    onClick={() => setAngioSystem(sys)}
+                    className={`min-h-[44px] px-1.5 text-xs font-bold ${
+                      angioSystem === sys ? 'syngo-btn-active' : 'syngo-btn'
+                    }`}
+                  >
+                    {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Оба'}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleBolus}
+                disabled={!loaded}
+                title="Анимация заполнения контрастом от устья до зоны окклюзии"
+                className="syngo-btn-blue flex min-h-[44px] w-full items-center justify-center gap-1.5 px-3 text-xs font-bold"
+              >
+                <Play aria-hidden="true" className="h-3.5 w-3.5 text-white" />
+                Болюс
+              </button>
+
+              {exercise?.requireTwoViews && !exercise.revealed && (
+                <button
+                  type="button"
+                  onClick={handleSaveExerciseReference}
+                  disabled={!loaded || !savedView}
+                  className={`flex min-h-[44px] w-full items-center justify-center gap-1.5 px-3 text-xs font-bold ${
+                    exercise.referenceView ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  {exercise.referenceView ? 'Обновить ракурс 1' : 'Сохранить ракурс 1'}
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  aria-label="Проекция"
+                  aria-expanded={mobileOverlay === 'projection'}
+                  onClick={() => toggleMobileOverlay('projection')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1 px-2 text-xs font-bold ${
+                    mobileOverlay === 'projection' ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  <span className="truncate">Проекция</span>
+                  {mobileOverlay === 'projection' ? (
+                    <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <ChevronUp className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={mobileOverlay === 'tools'}
+                  onClick={() => toggleMobileOverlay('tools')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1 px-2 text-xs font-bold ${
+                    mobileOverlay === 'tools' ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  Инструменты
+                </button>
+              </div>
+
+              {mobileProjectionPanel}
+            </aside>
+          ) : (
+            <div className="flex shrink-0 flex-col">
+              {mobileProjectionPanel}
+              <div className="syngo-panel shrink-0 space-y-1.5 border-t px-2 py-1.5">
+                <div className="flex items-center gap-2">
+                  <div className="syngo-card flex shrink-0 gap-0.5 p-0.5">
+                    {(['LCA', 'RCA', 'BOTH'] as AngioSystem[]).map((sys) => (
+                      <button
+                        key={sys}
+                        type="button"
+                        onClick={() => setAngioSystem(sys)}
+                        className={`min-h-[44px] min-w-[48px] px-2.5 text-xs font-bold ${
+                          angioSystem === sys ? 'syngo-btn-active' : 'syngo-btn'
+                        }`}
+                      >
+                        {sys === 'LCA' ? 'ЛКА' : sys === 'RCA' ? 'ПКА' : 'Оба'}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleBolus}
+                    disabled={!loaded}
+                    title="Анимация заполнения контрастом от устья до зоны окклюзии"
+                    className="syngo-btn-blue flex min-h-[44px] flex-1 items-center justify-center gap-1.5 px-3 text-xs font-bold"
+                  >
+                    <Play aria-hidden="true" className="h-3.5 w-3.5 text-white" />
+                    Болюс
+                  </button>
+                  {exercise?.requireTwoViews && !exercise.revealed && (
+                    <button
+                      type="button"
+                      onClick={handleSaveExerciseReference}
+                      disabled={!loaded || !savedView}
+                      className={`flex min-h-[44px] shrink-0 items-center justify-center gap-1 px-2.5 text-xs font-bold ${
+                        exercise.referenceView ? 'syngo-btn-active' : 'syngo-btn'
+                      }`}
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      {exercise.referenceView ? 'Обновить ракурс 1' : 'Сохранить ракурс 1'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Проекция"
+                    aria-expanded={mobileOverlay === 'projection'}
+                    onClick={() => toggleMobileOverlay('projection')}
+                    className={`flex min-h-[44px] flex-1 items-center justify-between gap-1.5 px-2.5 text-xs font-bold ${
+                      mobileOverlay === 'projection' ? 'syngo-btn-active' : 'syngo-btn'
+                    }`}
+                  >
+                    <span className="truncate">
+                      Проекция · {activeProjInfo.shortLabel}
+                    </span>
+                    {mobileOverlay === 'projection' ? (
+                      <ChevronDown className="h-4 w-4 shrink-0" />
+                    ) : (
+                      <ChevronUp className="h-4 w-4 shrink-0" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-expanded={mobileOverlay === 'tools'}
+                    onClick={() => toggleMobileOverlay('tools')}
+                    className={`flex min-h-[44px] shrink-0 items-center justify-center px-3 text-xs font-bold ${
+                      mobileOverlay === 'tools' ? 'syngo-btn-active' : 'syngo-btn'
+                    }`}
+                  >
+                    Инструменты
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
+        ) : null}
       </div>
+
+      {/* Шторка «Инструменты» для мобильной С-дуги */}
+      {useMobileAngio && mobileOverlay === 'tools' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Инструменты С-дуги"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center"
+          onClick={closeMobileOverlay}
+        >
+          <div
+            className="syngo-panel safe-bottom safe-x flex max-h-[86dvh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-t-lg border p-3 shadow-2xl sm:rounded-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-300/60 pb-2 dark:border-slate-700">
+              <div className="flex items-center gap-1.5">
+                <SlidersHorizontal className="h-4 w-4 text-sky-700 dark:text-sky-400" />
+                <h2 className="text-sm font-bold">Инструменты С-дуги</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Закрыть инструменты"
+                onClick={closeMobileOverlay}
+                className="syngo-btn flex min-h-[44px] min-w-[44px] items-center justify-center px-2.5 text-xs font-bold"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <span className="syngo-tab">Киносерия и кадры</span>
+              <div className="syngo-card grid grid-cols-4 gap-1.5 p-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => handleNextCineFrame(-1)}
+                  className="syngo-btn min-h-[44px] px-2 font-bold"
+                >
+                  Кадр -1
+                </button>
+                <div className="syngo-inset flex min-h-[44px] items-center justify-center font-mono text-xs font-bold">
+                  {cineFrame}/{TOTAL_CINE_FRAMES}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleNextCineFrame(1)}
+                  className="syngo-btn min-h-[44px] px-2 font-bold"
+                >
+                  Кадр +1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleBolus();
+                    closeMobileOverlay();
+                  }}
+                  className="syngo-btn-blue min-h-[44px] px-2 font-bold"
+                >
+                  Повтор
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <span className="syngo-tab">Отображение на кадре</span>
+              <div className="syngo-card grid grid-cols-2 gap-1.5 p-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setShowCatheter((v) => !v)}
+                  className={`${showCatheter ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                >
+                  Катетер
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowFluoroLandmarks((v) => !v)}
+                  className={`${showFluoroLandmarks ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                >
+                  Ориентиры
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowEcgStrip((v) => !v)}
+                  className={`${showEcgStrip ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                >
+                  Луч ЭКГ
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowDetectorTechInfo((v) => !v)}
+                  className={`${showDetectorTechInfo ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                >
+                  Параметры ЭОП
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <span className="syngo-tab">Сосуды и подсказки</span>
+              <div className="syngo-card space-y-2 p-2 text-xs">
+                {exercise && !exercise.revealed ? (
+                  <p className="text-slate-600 dark:text-slate-300">
+                    Подписи сосудов и контур дистального русла станут доступны после фиксации ответа.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={cycleLabelMode}
+                      className={`${labelMode !== 'off' ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                    >
+                      {labelMode === 'active'
+                        ? 'Подпись'
+                        : labelMode === 'off'
+                          ? 'Подписи выкл.'
+                          : 'Все подписи'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDistalGhost((v) => !v)}
+                      className={`${showDistalGhost ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} min-h-[44px] px-2.5`}
+                    >
+                      Контур дист.
+                    </button>
+                    {!exercise && activeLesionType === 'occlusion' && !props.reperfused && (
+                      <button
+                        type="button"
+                        onClick={cycleRentropGrade}
+                        className={`${rentropGrade > 0 ? 'syngo-btn-active font-bold' : 'syngo-btn font-semibold'} col-span-2 min-h-[44px] px-2.5`}
+                      >
+                        Коллатерали: {RENTROP_DESCRIPTIONS[rentropGrade].short}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!exercise && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowMobileCheatSheet((v) => !v)}
+                      className="syngo-btn flex min-h-[44px] w-full items-center justify-between px-2.5 font-bold"
+                    >
+                      <span>Справочник проекции: {activeProjInfo.title}</span>
+                      {showMobileCheatSheet ? (
+                        <ChevronUp className="h-4 w-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0" />
+                      )}
+                    </button>
+                    {showMobileCheatSheet && (
+                      <div className="space-y-1 rounded border border-amber-200 bg-amber-50/80 p-2 text-[11px] text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                        <div className="font-semibold">{activeProjInfo.cheatSheet}</div>
+                        <ul className="space-y-0.5 text-slate-700 dark:text-slate-300">
+                          {activeProjInfo.whatIsVisible.map((line, i) => (
+                            <li key={i}>• {line}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeMobileOverlay();
+                        handleSwitchMode('anatomy');
+                      }}
+                      className="syngo-btn min-h-[44px] w-full px-2.5 font-bold"
+                    >
+                      Открыть 3D-анатомию
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={closeMobileOverlay}
+              className="syngo-btn-red min-h-[44px] w-full px-3 text-xs font-bold"
+            >
+              Закрыть
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Шторка «Случай» для мобильной С-дуги в Атласе */}
+      {useMobileAngio && !exercise && mobileCaseControls && mobileOverlay === 'case' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Выбор случая, доминирования и стадии"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center"
+          onClick={closeMobileOverlay}
+        >
+          <div
+            className="syngo-panel safe-bottom safe-x flex max-h-[88dvh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-t-lg border p-3 shadow-2xl sm:rounded-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-slate-300/60 pb-2 dark:border-slate-700">
+              <h2 className="text-sm font-bold">Случай, бассейн и стадия</h2>
+              <button
+                type="button"
+                aria-label="Закрыть выбор случая"
+                onClick={closeMobileOverlay}
+                className="syngo-btn flex min-h-[44px] min-w-[44px] items-center justify-center px-2.5 text-xs font-bold"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <select
+                aria-label="Клинический сценарий"
+                value={mobileCaseControls.manualMode ? 'custom' : mobileCaseControls.activeCaseId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val !== 'custom') {
+                    mobileCaseControls.onSelectCase(val as CaseId);
+                  }
+                }}
+                className="syngo-select min-h-[44px] w-full px-2.5 py-1.5 text-xs font-semibold"
+              >
+                {mobileCaseControls.manualMode && (
+                  <option value="custom">Ручной подбор по отведениям</option>
+                )}
+                <optgroup label="ИМ с подъёмом ST (ИМпST / STEMI)">
+                  {STEMI_CASES.map((id) => (
+                    <option key={id} value={id}>
+                      {getAtlasScenario(id).title}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="ОКСбпST: ИМбпST и особые ЭКГ-паттерны">
+                  {NSTEMI_CASES.map((id) => (
+                    <option key={id} value={id}>
+                      {getAtlasScenario(id).title}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Блокады и мимики STEMI">
+                  {MIMIC_CASES.map((id) => (
+                    <option key={id} value={id}>
+                      {getAtlasScenario(id).title}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Без острой патологии">
+                  <option value="normal">{CORONARY_CASES.normal.shortTitle}</option>
+                </optgroup>
+              </select>
+
+              <div className="flex flex-wrap gap-1">
+                {[...STEMI_CASES, ...NSTEMI_CASES, ...MIMIC_CASES, 'normal' as CaseId].map((id) => {
+                  const active = !mobileCaseControls.manualMode && mobileCaseControls.activeCaseId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => mobileCaseControls.onSelectCase(id)}
+                      className={`${active ? 'syngo-btn-red' : 'syngo-btn'} min-h-[38px] px-2 text-[11px] font-bold`}
+                    >
+                      {CHIP_LABELS[id] ?? getAtlasScenario(id).title}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {mobileCaseControls.manualMode && (
+                <button
+                  type="button"
+                  onClick={mobileCaseControls.onResetManual}
+                  className="syngo-btn min-h-[44px] w-full px-3 text-xs font-bold"
+                >
+                  Сбросить ручной выбор отведений
+                </button>
+              )}
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => mobileCaseControls.onChangeDominance('right')}
+                  className={`min-h-[44px] px-2.5 text-xs font-bold ${
+                    mobileCaseControls.dominance === 'right' ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  Правый тип
+                </button>
+                <button
+                  type="button"
+                  onClick={() => mobileCaseControls.onChangeDominance('left')}
+                  className={`min-h-[44px] px-2.5 text-xs font-bold ${
+                    mobileCaseControls.dominance === 'left' ? 'syngo-btn-active' : 'syngo-btn'
+                  }`}
+                >
+                  Левый тип
+                </button>
+              </div>
+
+              {canPlaceStenosis && (
+                <label className="flex flex-col gap-1 font-semibold">
+                  <span>Точка стеноза на КАГ</span>
+                  <select
+                    aria-label="Точка стеноза на КАГ"
+                    value={pointOverride ?? ''}
+                    onChange={(e) => chooseStenosisPoint(e.target.value as CaseId)}
+                    className="syngo-select min-h-[44px] px-2.5 py-1 text-xs"
+                  >
+                    <option value="">По сценарию · {ARTERY_LABELS[landmarks[props.activeCaseId]!.mesh].shortRu}</option>
+                    {stenosisPoints.map((id) => (
+                      <option key={id} value={id}>
+                        {ARTERY_LABELS[landmarks[id]!.mesh].shortRu}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
+
+            <TimelineBar
+              caseId={mobileCaseControls.effectiveCaseId}
+              timeline={mobileCaseControls.timeline}
+              onChangeTimeline={mobileCaseControls.onChangeTimeline}
+              reperfused={mobileCaseControls.reperfused}
+              onToggleReperfused={mobileCaseControls.onToggleReperfused}
+              isPathological={mobileCaseControls.isPathological}
+              category={mobileCaseControls.category}
+              lesionType={mobileCaseControls.lesionType}
+            />
+
+            <button
+              type="button"
+              onClick={closeMobileOverlay}
+              className="syngo-btn-red min-h-[44px] w-full px-3 text-xs font-bold"
+            >
+              Закрыть
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

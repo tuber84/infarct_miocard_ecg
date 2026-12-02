@@ -10,6 +10,7 @@ const pciRefs = source(['§2.3', '§3.1.1'], 'Реперфузия без ожи
 /** Авторский синтетический случай. Все данные пациента, КАГ и лаборатории заданы для обучения. */
 export const FIRST_CLINICAL_CASE: ClinicalCaseScenario = {
   schemaVersion: 1, id: 'clinical:chest-pain-001', revision: 1, kind: 'clinical-case',
+  category: 'duty',
   title: 'Дежурство №1 · Боль в груди',
   learningObjectives: ['Распознать нижний паттерн ОКСпST.', 'Выбрать отведения для оценки ПЖ.', 'Выбрать реперфузионную стратегию по условиям случая.'],
   references: [...ecgRefs, ...rvRefs, ...pciRefs],
@@ -31,7 +32,7 @@ export const FIRST_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'normal', text: 'ЭКГ без ишемических изменений' },
           { id: 'anterior-ste', text: 'ОКС с подъёмом ST передней локализации' },
         ],
-        acceptedChoiceIds: ['inferior-ste'], references: ecgRefs,
+        acceptedChoiceIds: ['inferior-ste'], references: ecgRefs, skillTag: 'stemi-inferior-rv',
         explanation: 'На ленте подъём ST в II, III, aVF и реципрокная депрессия в I/aVL. При сохраняющейся типичной боли это основание для рабочего диагноза ОКСпST нижней локализации. Тропонин нужен для подтверждения ИМ, но ожидание анализа не должно задерживать реперфузию.',
       },
     },
@@ -41,7 +42,7 @@ export const FIRST_CLINICAL_CASE: ClinicalCaseScenario = {
       question: {
         id: 'rv-leads', prompt: 'Какие отведения наиболее прямо помогут оценить вовлечение правого желудочка?',
         choices: [{ id: 'posterior', text: 'V7–V9' }, { id: 'right', text: 'V3R–V4R' }, { id: 'repeat-lateral', text: 'Только I и aVL' }],
-        acceptedChoiceIds: ['right'], references: rvRefs,
+        acceptedChoiceIds: ['right'], references: rvRefs, skillTag: 'stemi-inferior-rv',
         explanation: 'При нижнем ИМ регистрируют правые грудные отведения V3R/V4R и оценивают ПЖ с помощью ЭхоКГ. V7–V9 помогают оценить задние отделы ЛЖ; они не заменяют правые отведения.',
       },
     },
@@ -55,7 +56,7 @@ export const FIRST_CLINICAL_CASE: ClinicalCaseScenario = {
           { id: 'primary-pci', text: 'Немедленно направить на КАГ с первичным ЧКВ по показаниям' },
           { id: 'lysis-first', text: 'Выполнить тромболизис перед доступным первичным ЧКВ' },
         ],
-        acceptedChoiceIds: ['primary-pci'], references: [...pciRefs, ...rvRefs],
+        acceptedChoiceIds: ['primary-pci'], references: [...pciRefs, ...rvRefs], skillTag: 'stemi-reperfusion',
         explanation: 'При симптомах <12 ч и ожидаемом времени от диагноза до проводника ≤120 мин предпочтительно первичное ЧКВ. Цель в центре, выполняющем ЧКВ, — ≤60 мин. В этом случае прогноз 45 мин соответствует этим условиям; ожидать тропонин не нужно. Подъём ST ≥1 мм в V3R/V4R поддерживает вовлечение ПЖ, что учитывают при оценке гемодинамики.',
       },
     },

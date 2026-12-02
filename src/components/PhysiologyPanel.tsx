@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
 import { CORONARY_CASES } from '../core/content/coronaryCases';
 import { computeStageModifiers, getBeatTiming, sampleBeatMv } from '../core/ecg/ecgEngine';
 import type { LeadShiftProfile, QrsPattern } from '../core/types';
@@ -90,11 +90,48 @@ function getIntervals({ pOnset, qrsOnset, j, tEnd }: Timing) {
   ];
 }
 
-function drawEcg(context: CanvasRenderingContext2D, time: number, phase: Phase, dark: boolean,
-  signal: number[], timing: Timing) {
+function buildLeadSignal(pattern: QrsPattern, lead: PhysiologyLead): number[] {
+  const profile = pattern === 'lbbb' ? CORONARY_CASES.lbbb_benign.leads[lead]
+    : pattern === 'rbbb' ? rbbbLeads[lead] : undefined;
+  return Array.from({ length: 601 }, (_, index) =>
+    sampleBeatMv(RR * index / 600, RR, lead, profile, stage, {
+      aivr: false, artifacts: false, qrsPattern: pattern,
+    }));
+}
+
+function drawTrace(
+  context: CanvasRenderingContext2D,
+  signal: number[],
+  x: (seconds: number) => number,
+  baseline: number,
+  pxPerMv: number,
+  strokeStyle: string,
+  lineWidth: number
+) {
+  context.strokeStyle = strokeStyle;
+  context.lineWidth = lineWidth;
+  context.lineJoin = 'round';
+  context.beginPath();
+  signal.forEach((mv, index) => {
+    const px = x(RR * index / (signal.length - 1));
+    const py = baseline - mv * pxPerMv;
+    if (index === 0) context.moveTo(px, py);
+    else context.lineTo(px, py);
+  });
+  context.stroke();
+}
+
+function drawEcg(
+  context: CanvasRenderingContext2D,
+  time: number,
+  phase: Phase,
+  dark: boolean,
+  signal: number[],
+  timing: Timing,
+  comparePair?: { activeLead: PhysiologyLead; v1: number[]; v6: number[] }
+) {
   const { pOnset, pEnd, qrsOnset, j, tOnset, tPeak } = timing;
   const x = (seconds: number) => 22 + (seconds / RR) * 536;
-  const baseline = 79;
   context.clearRect(0, 0, 580, 202);
   context.fillStyle = dark ? '#101a2c' : '#f8fbff';
   context.fillRect(0, 0, 580, 202);
@@ -105,17 +142,46 @@ function drawEcg(context: CanvasRenderingContext2D, time: number, phase: Phase, 
   }
   context.fillStyle = phase.color + (dark ? '42' : '33');
   context.fillRect(x(phase.start), 0, x(phase.end) - x(phase.start), 142);
-  context.strokeStyle = dark ? '#dceeff' : '#102f51';
-  context.lineWidth = 2;
-  context.lineJoin = 'round';
-  context.beginPath();
-  signal.forEach((mv, index) => {
-    const px = x(RR * index / (signal.length - 1));
-    const py = baseline - mv * 38;
-    if (index === 0) context.moveTo(px, py);
-    else context.lineTo(px, py);
-  });
-  context.stroke();
+
+  if (comparePair) {
+    // Разделитель двух синхронных дорожек V1 и V6 на общей временной шкале
+    context.strokeStyle = dark ? '#2a3c59' : '#cbd9e8';
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(0, 74);
+    context.lineTo(580, 74);
+    context.stroke();
+
+    const v1Active = comparePair.activeLead === 'V1';
+    const v6Active = comparePair.activeLead === 'V6';
+    drawTrace(
+      context,
+      comparePair.v1,
+      x,
+      48,
+      23,
+      v1Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
+      v1Active ? 2.3 : 1.5
+    );
+    drawTrace(
+      context,
+      comparePair.v6,
+      x,
+      113,
+      23,
+      v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
+      v6Active ? 2.3 : 1.5
+    );
+
+    context.textAlign = 'left';
+    context.font = 'bold 12px system-ui';
+    context.fillStyle = v1Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#94a3b8' : '#53687e');
+    context.fillText(v1Active ? 'V1 ●' : 'V1', 6, 17);
+    context.fillStyle = v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#94a3b8' : '#53687e');
+    context.fillText(v6Active ? 'V6 ●' : 'V6', 6, 90);
+  } else {
+    drawTrace(context, signal, x, 79, 38, dark ? '#dceeff' : '#102f51', 2);
+  }
 
   context.strokeStyle = dark ? '#f9d281' : '#9b611a';
   context.lineWidth = 1.4;
@@ -127,11 +193,19 @@ function drawEcg(context: CanvasRenderingContext2D, time: number, phase: Phase, 
   context.textAlign = 'center';
   context.fillStyle = dark ? '#c9d9ee' : '#253c55';
   context.font = 'bold 15px system-ui';
-  context.fillText('P', x((pOnset + pEnd) / 2), 65);
-  context.fillText('QRS', x((qrsOnset + j) / 2), 20);
-  context.fillText('J', x(j) + 2, 116);
-  context.fillText('ST', x((j + tOnset) / 2), 71);
-  context.fillText('T', x(tPeak), 55);
+  if (!comparePair) {
+    context.fillText('P', x((pOnset + pEnd) / 2), 65);
+    context.fillText('QRS', x((qrsOnset + j) / 2), 20);
+    context.fillText('J', x(j) + 2, 116);
+    context.fillText('ST', x((j + tOnset) / 2), 71);
+    context.fillText('T', x(tPeak), 55);
+  } else {
+    context.font = 'bold 12px system-ui';
+    context.fillText('P', x((pOnset + pEnd) / 2), 14);
+    context.fillText('QRS', x((qrsOnset + j) / 2), 14);
+    context.fillText('T', x(tPeak), 14);
+    context.font = 'bold 15px system-ui';
+  }
   for (const interval of getIntervals(timing)) {
     const start = x(interval.start);
     const end = x(interval.end);
@@ -280,6 +354,8 @@ function drawHeart(context: CanvasRenderingContext2D, phase: Phase, progress: nu
 export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
   const [pattern, setPattern] = useState<QrsPattern>('normal');
   const [lead, setLead] = useState<PhysiologyLead>('II');
+  const [compareV1V6, setCompareV1V6] = useState(false);
+  const [showMobileExplanation, setShowMobileExplanation] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [playing, setPlaying] = useState(false);
   const clock = useRef(0);
@@ -289,14 +365,9 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
   const timing = useMemo(() => getBeatTiming(RR, false, pattern), [pattern]);
   const phases = useMemo(() => getPhases(timing, block), [timing, block]);
   const intervals = getIntervals(timing);
-  const signal = useMemo(() => {
-    const profile = pattern === 'lbbb' ? CORONARY_CASES.lbbb_benign.leads[lead]
-      : pattern === 'rbbb' ? rbbbLeads[lead] : undefined;
-    return Array.from({ length: 601 }, (_, index) =>
-      sampleBeatMv(RR * index / 600, RR, lead, profile, stage, {
-        aivr: false, artifacts: false, qrsPattern: pattern,
-      }));
-  }, [pattern, lead]);
+  const signal = useMemo(() => buildLeadSignal(pattern, lead), [pattern, lead]);
+  const signalV1 = useMemo(() => buildLeadSignal(pattern, 'V1'), [pattern]);
+  const signalV6 = useMemo(() => buildLeadSignal(pattern, 'V6'), [pattern]);
   const phase = phases.find(item => cursor < item.end) ?? phases[phases.length - 1];
 
   const seek = (time: number) => {
@@ -326,107 +397,178 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
     const heartContext = heart.current?.getContext('2d');
     ecgContext?.setTransform(2, 0, 0, 2, 0, 0);
     heartContext?.setTransform(2, 0, 0, 2, 0, 0);
-    if (ecgContext) drawEcg(ecgContext, cursor, phase, isDark, signal, timing);
+    if (ecgContext) {
+      drawEcg(
+        ecgContext,
+        cursor,
+        phase,
+        isDark,
+        signal,
+        timing,
+        compareV1V6 ? { activeLead: lead, v1: signalV1, v6: signalV6 } : undefined
+      );
+    }
     if (heartContext) drawHeart(heartContext, phase, (cursor - phase.start) / (phase.end - phase.start), block);
-  }, [cursor, isDark, phase, signal, timing, block]);
+  }, [cursor, isDark, phase, signal, signalV1, signalV6, timing, block, compareV1V6, lead]);
 
   return (
-    <section aria-labelledby="physiology-title" className="min-h-0 flex-1 overflow-y-auto px-3 py-3 text-slate-900 dark:text-slate-100 sm:px-5 sm:py-4">
-      <div className="mx-auto max-w-[1240px]">
-        <div className="mb-3">
-          <h2 id="physiology-title" className="text-xl font-extrabold sm:text-2xl">{scenarios[pattern].title}</h2>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">Один синусовый цикл при {HEART_RATE} уд/мин. Выберите фазу или запустите замедленный показ.</p>
+    <section aria-labelledby="physiology-title" className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2 text-slate-900 dark:text-slate-100 sm:px-5 sm:py-3.5">
+      <div className="mx-auto max-w-[1260px] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="physiology-title" className="text-base font-extrabold sm:text-2xl">{scenarios[pattern].title}</h2>
+            <p className="hidden text-sm text-slate-600 sm:block dark:text-slate-300">Один синусовый цикл при {HEART_RATE} уд/мин. Выберите фазу или запустите замедленный показ.</p>
+          </div>
+
+          <div role="group" aria-label="Тип внутрижелудочкового проведения" className="flex flex-wrap gap-1.5">
+            {PATTERNS.map(item => (
+              <button key={item} type="button" aria-pressed={pattern === item}
+                className={`min-h-[38px] px-2.5 text-xs font-bold sm:min-h-[40px] sm:px-3 sm:text-sm ${pattern === item ? 'syngo-btn-red' : 'syngo-btn'}`}
+                onClick={() => {
+                  setPattern(item);
+                  setLead(item === 'normal' ? 'II' : 'V1');
+                  const isWideScreen = typeof window !== 'undefined' && window.innerWidth >= 1024;
+                  setCompareV1V6(item !== 'normal' && isWideScreen);
+                  const selected = getBeatTiming(RR, false, item);
+                  seek(selected.qrsOnset + (selected.j - selected.qrsOnset) * 0.75);
+                }}>
+                {scenarios[item].label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div role="group" aria-label="Тип внутрижелудочкового проведения" className="mb-3 flex flex-wrap gap-1.5">
-          {PATTERNS.map(item => (
-            <button key={item} type="button" aria-pressed={pattern === item}
-              className={`min-h-[40px] px-3 text-sm font-bold ${pattern === item ? 'syngo-btn-red' : 'syngo-btn'}`}
-              onClick={() => {
-                setPattern(item);
-                setLead(item === 'normal' ? 'II' : 'V1');
-                const selected = getBeatTiming(RR, false, item);
-                seek(selected.qrsOnset + (selected.j - selected.qrsOnset) * 0.75);
-              }}>
-              {scenarios[item].label}
-            </button>
-          ))}
-        </div>
+        {/* Единая рабочая станция: схема проведения + ЭКГ на общей шкале времени */}
+        <div className="syngo-panel overflow-hidden rounded-md border shadow-sm">
+          {/* Верхняя общая панель фаз и шкалы времени */}
+          <div className="border-b border-slate-300/60 px-2.5 py-2 dark:border-slate-700/70">
+            <div role="group" aria-label="Фазы синусового цикла" className="flex flex-nowrap gap-1 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+              {phases.map(item => (
+                <button key={item.id} type="button" aria-pressed={phase.id === item.id}
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-2.5 py-1 text-xs font-bold sm:min-h-[38px] sm:px-3 ${phase.id === item.id ? 'syngo-btn-active' : 'syngo-btn'}`}
+                  onClick={() => seek(item.start + (item.end - item.start) * (block && item.id === 'qrs' ? 0.75 : 0.5))}>
+                  <span aria-hidden="true" className="h-2 w-2 rounded-full border border-black/20" style={{ backgroundColor: item.color }} />
+                  {item.label}
+                </button>
+              ))}
+            </div>
 
-        <div role="group" aria-label="Фазы синусового цикла" className="mb-3 flex flex-wrap gap-1.5">
-          {phases.map(item => (
-            <button key={item.id} type="button" aria-pressed={phase.id === item.id}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 px-2.5 py-1 text-xs font-bold sm:px-3 ${phase.id === item.id ? 'syngo-btn-active' : 'syngo-btn'}`}
-              onClick={() => seek(item.start + (item.end - item.start) * (block && item.id === 'qrs' ? 0.75 : 0.5))}>
-              <span aria-hidden="true" className="h-2 w-2 rounded-full border border-black/20" style={{ backgroundColor: item.color }} />
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid items-start gap-3 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
-          <figure className="overflow-hidden rounded-md border border-slate-700 bg-[#151f33] text-slate-100">
-            <figcaption className="border-b border-slate-700 px-3 py-2 text-sm font-semibold">Проводящая система сердца</figcaption>
-            <canvas ref={heart} width={700} height={630} role="img" aria-label={'Схема сердца. ' + phase.title}
-              className="mx-auto block h-auto w-full max-w-[280px] sm:max-w-[376px]" />
-            <p className="border-t border-slate-700 px-3 py-2 text-xs leading-relaxed text-slate-300">
-              ПП и ЛП — правое и левое предсердия. ПЖ и ЛЖ — правый и левый желудочки.
-              {block && <span className="mt-1 block"><span className="font-bold text-red-300">×</span> — место блокады. <span className="text-amber-300">Жёлтые штрихи</span> — позднее проведение через миокард.</span>}
-            </p>
-          </figure>
-
-          <div className="min-w-0 space-y-3">
-            <figure className="syngo-panel min-w-0 overflow-hidden rounded-md border">
-              <figcaption className="flex flex-wrap items-center justify-between gap-1 px-3 py-2 text-sm font-semibold">
-                <div className="flex items-center gap-2">
-                  <span>ЭКГ</span>
-                  <div role="group" aria-label="Отведение ЭКГ" className="flex gap-1">
-                    {LEADS.map(item => (
-                      <button key={item} type="button" aria-pressed={lead === item}
-                        onClick={() => setLead(item)}
-                        className={`min-h-[36px] px-2.5 text-xs font-bold ${lead === item ? 'syngo-btn-active' : 'syngo-btn'}`}>
-                        {item}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <span className="font-mono text-xs tabular-nums">{milliseconds(cursor)} / {milliseconds(RR)} мс</span>
-              </figcaption>
-              <canvas ref={ecg} width={1160} height={404} role="img" aria-label={'Синтетическая ЭКГ ' + lead + '. Выделен участок «' + phase.label + '».'}
-                className="block h-auto w-full border-y border-slate-400/40" />
-              <dl className="grid grid-cols-3 gap-1 px-3 py-2 text-center text-xs">
-                {intervals.map(interval => (
-                  <div key={interval.label}>
-                    <dt className="inline font-semibold">{interval.label}</dt>{' '}
-                    <dd className="inline tabular-nums">{milliseconds(interval.end - interval.start)} мс</dd>
-                  </div>
-                ))}
-              </dl>
-              <div className="flex flex-wrap items-center gap-2 border-t border-slate-400/40 px-3 py-2 sm:flex-nowrap">
-                <div className="flex shrink-0 gap-1.5">
-                  <button type="button" onClick={() => setPlaying(value => !value)}
-                    className="syngo-btn-red inline-flex min-h-[40px] items-center gap-1.5 px-2.5 text-xs font-bold">
-                    {playing ? <Pause aria-hidden="true" size={15} /> : <Play aria-hidden="true" size={15} />}
-                    {playing ? 'Пауза' : 'Воспроизвести'}
-                  </button>
-                  <button type="button" onClick={() => seek(0)} aria-label="Вернуться к началу цикла"
-                    className="syngo-btn flex h-10 w-10 items-center justify-center">
-                    <RotateCcw aria-hidden="true" size={16} />
-                  </button>
-                </div>
-                <input type="range" aria-label="Время внутри синусового цикла" min={0} max={milliseconds(RR)} step={1}
-                  value={milliseconds(cursor)} onChange={event => seek(Number(event.target.value) / 1000)}
-                  className="h-8 min-w-[112px] flex-1 cursor-pointer accent-blue-600 dark:accent-sky-400" />
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <div className="flex shrink-0 gap-1.5">
+                <button type="button" onClick={() => setPlaying(value => !value)}
+                  className="syngo-btn-red inline-flex min-h-[38px] items-center gap-1.5 px-2.5 text-xs font-bold">
+                  {playing ? <Pause aria-hidden="true" size={15} /> : <Play aria-hidden="true" size={15} />}
+                  {playing ? 'Пауза' : 'Воспроизвести'}
+                </button>
+                <button type="button" onClick={() => seek(0)} aria-label="Вернуться к началу цикла"
+                  className="syngo-btn flex h-[38px] w-[38px] items-center justify-center">
+                  <RotateCcw aria-hidden="true" size={16} />
+                </button>
               </div>
+              <input type="range" aria-label="Время внутри синусового цикла" min={0} max={milliseconds(RR)} step={1}
+                value={milliseconds(cursor)} onChange={event => seek(Number(event.target.value) / 1000)}
+                className="h-7 min-w-[120px] flex-1 cursor-pointer accent-blue-600 dark:accent-sky-400" />
+              <span className="font-mono text-xs font-bold tabular-nums">{milliseconds(cursor)} / {milliseconds(RR)} мс</span>
+            </div>
+          </div>
+
+          <div className="grid items-stretch lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
+            <figure className="flex flex-col justify-between bg-[#151f33] text-slate-100 lg:border-r lg:border-slate-700">
+              <figcaption className="flex items-center justify-between border-b border-slate-700 px-3 py-1.5 text-xs font-semibold sm:text-sm">
+                <span>Проводящая система сердца</span>
+                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10.5px] font-bold" style={{ color: phase.color }}>
+                  {phase.label}
+                </span>
+              </figcaption>
+              <canvas ref={heart} width={700} height={630} role="img" aria-label={'Схема сердца. ' + phase.title}
+                className="mx-auto block h-auto max-h-[156px] w-auto max-w-full sm:max-h-none sm:w-full sm:max-w-[360px]" />
+              <p className="hidden border-t border-slate-700 px-3 py-2 text-xs leading-relaxed text-slate-300 sm:block">
+                ПП и ЛП — правое и левое предсердия. ПЖ и ЛЖ — правый и левый желудочки.
+                {block && <span className="mt-1 block"><span className="font-bold text-red-300">×</span> — место блокады. <span className="text-amber-300">Жёлтые штрихи</span> — позднее проведение через миокард.</span>}
+              </p>
             </figure>
 
-            <div className="syngo-panel rounded-md border border-l-4 px-3 py-2.5" style={{ borderLeftColor: phase.color }}>
-              <h3 className="text-sm font-bold sm:text-base">{phase.title}</h3>
-              <p className="mt-1 text-sm leading-relaxed text-slate-700 dark:text-slate-200">{phase.description}</p>
+            <div className="flex min-w-0 flex-col justify-between">
+              <figure className="min-w-0 overflow-hidden">
+                <figcaption className="flex flex-wrap items-center justify-between gap-1.5 px-3 py-1.5 text-xs font-semibold sm:py-2 sm:text-sm">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>ЭКГ</span>
+                    <div role="group" aria-label="Отведение ЭКГ" className="flex flex-wrap gap-1">
+                      {LEADS.map(item => (
+                        <button key={item} type="button" aria-pressed={lead === item}
+                          onClick={() => {
+                            setLead(item);
+                            if (item === 'II') setCompareV1V6(false);
+                          }}
+                          className={`min-h-[34px] px-2.5 text-xs font-bold ${lead === item ? 'syngo-btn-active' : 'syngo-btn'}`}>
+                          {item}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        aria-pressed={compareV1V6}
+                        onClick={() => {
+                          setCompareV1V6((prev) => {
+                            const next = !prev;
+                            if (next && lead === 'II') setLead('V1');
+                            return next;
+                          });
+                        }}
+                        className={`hidden min-h-[34px] px-2.5 text-xs font-bold sm:inline-flex sm:items-center ${
+                          compareV1V6 ? 'syngo-btn-red' : 'syngo-btn'
+                        }`}
+                      >
+                        V1 + V6
+                      </button>
+                    </div>
+                  </div>
+                  {compareV1V6 && (
+                    <span className="text-[11px] font-bold text-sky-800 dark:text-sky-300">
+                      Синхронно V1 и V6 (активно: {lead})
+                    </span>
+                  )}
+                </figcaption>
+                <canvas
+                  ref={ecg}
+                  width={1160}
+                  height={404}
+                  role="img"
+                  aria-label={'Синтетическая ЭКГ ' + lead + (compareV1V6 ? ' (синхронное сравнение пары)' : '') + '. Выделен участок «' + phase.label + '».'}
+                  className="block h-auto w-full border-y border-slate-400/40"
+                />
+                <dl className="grid grid-cols-3 gap-1 px-3 py-1.5 text-center text-xs">
+                  {intervals.map(interval => (
+                    <div key={interval.label}>
+                      <dt className="inline font-semibold">{interval.label}</dt>{' '}
+                      <dd className="inline tabular-nums">{milliseconds(interval.end - interval.start)} мс</dd>
+                    </div>
+                  ))}
+                </dl>
+              </figure>
             </div>
           </div>
         </div>
-        <p className="mt-3 pb-2 text-xs text-slate-600 dark:text-slate-300">
+
+        {/* Пояснение фазы: на телефоне раскрывается под схемой и ЭКГ, на ПК всегда открыто */}
+        <div className="syngo-panel rounded-md border border-l-4 px-3 py-2 sm:py-2.5" style={{ borderLeftColor: phase.color }}>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-bold sm:text-base">{phase.title}</h3>
+            <button
+              type="button"
+              aria-expanded={showMobileExplanation}
+              onClick={() => setShowMobileExplanation((v) => !v)}
+              className="syngo-btn flex shrink-0 items-center gap-1 px-2 py-1 text-[11px] font-semibold md:hidden"
+            >
+              {showMobileExplanation ? 'Скрыть' : 'Пояснение'}
+              {showMobileExplanation ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+          <p className={`${showMobileExplanation ? 'block' : 'hidden'} mt-1 text-sm leading-relaxed text-slate-700 md:block dark:text-slate-200`}>
+            {phase.description}
+          </p>
+        </div>
+
+        <p className="pb-2 text-xs text-slate-600 dark:text-slate-300">
           Учебная схема и синтетическая ЭКГ.{' '}
           <a className="font-medium underline underline-offset-2" href="https://openstax.org/books/anatomy-and-physiology-2e/pages/19-2-cardiac-muscle-and-electrical-activity" target="_blank" rel="noreferrer">
             Источник по физиологии · OpenStax

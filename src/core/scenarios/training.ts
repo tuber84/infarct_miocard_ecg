@@ -1,5 +1,5 @@
 import { STANDARD_LEADS } from '../content/coronaryCases';
-import type { ClinicalCaseScenario, ClinicalStep, TrainingAnswerEvidence } from './types';
+import type { ClinicalCaseScenario, ClinicalStep, TrainingAngiographyView, TrainingAnswerEvidence } from './types';
 
 export interface TrainingAttempt {
   formatVersion: 1;
@@ -20,18 +20,43 @@ export function createAttempt(s: ClinicalCaseScenario, id: string, now: string):
     startedAt: now, updatedAt: now, stepIndex: 0, answers: {}, completedAt: null };
 }
 
+export const MIN_TWO_VIEW_ANGLE_DIFF_DEG = 15;
+
+export function areAngioViewsDistinct(
+  a: TrainingAngiographyView,
+  b: TrainingAngiographyView
+): boolean {
+  return Math.hypot(a.laoDeg - b.laoDeg, a.cranDeg - b.cranDeg) >= MIN_TWO_VIEW_ANGLE_DIFF_DEG;
+}
+
+function isValidAngiographyView(view?: TrainingAngiographyView): view is TrainingAngiographyView {
+  return (
+    !!view &&
+    ['LCA', 'RCA', 'BOTH'].includes(view.system) &&
+    Number.isInteger(view.laoDeg) &&
+    Math.abs(view.laoDeg) <= 180 &&
+    Number.isInteger(view.cranDeg) &&
+    Math.abs(view.cranDeg) <= 90
+  );
+}
+
 function validateEvidence(step: ClinicalStep, evidence?: TrainingAnswerEvidence): boolean {
   if (step.kind === 'ecg' && step.markLeads) {
     const leads = evidence?.markedLeads;
-    return Array.isArray(leads) && leads.length > 0 && !evidence?.angiography &&
+    return Array.isArray(leads) && leads.length > 0 && !evidence?.angiography && !evidence?.referenceAngiography &&
       new Set(leads).size === leads.length && leads.every(lead => STANDARD_LEADS.includes(lead));
   }
   if (step.kind === 'angiography') {
-    const view = evidence?.angiography;
-    return !!view && !evidence?.markedLeads &&
-      ['LCA', 'RCA', 'BOTH'].includes(view.system) &&
-      Number.isInteger(view.laoDeg) && Math.abs(view.laoDeg) <= 180 &&
-      Number.isInteger(view.cranDeg) && Math.abs(view.cranDeg) <= 90;
+    if (step.requireTwoViews) {
+      return (
+        !!evidence &&
+        !evidence.markedLeads &&
+        isValidAngiographyView(evidence.angiography) &&
+        isValidAngiographyView(evidence.referenceAngiography) &&
+        areAngioViewsDistinct(evidence.angiography, evidence.referenceAngiography)
+      );
+    }
+    return !evidence?.markedLeads && !evidence?.referenceAngiography && isValidAngiographyView(evidence?.angiography);
   }
   return evidence === undefined;
 }
@@ -67,6 +92,7 @@ export function getTrainingView(s: ClinicalCaseScenario, a: TrainingAttempt) {
     const selected = a.answers[question.id].choiceId;
     return [{ questionId: question.id, prompt: question.prompt, choiceId: selected, choice: question.choices.find(c => c.id === selected)!.text,
       correct: question.acceptedChoiceIds.includes(selected), explanation: question.explanation, references: question.references,
+      skillTag: question.skillTag,
       evidence: a.answers[question.id].evidence }];
   });
   return {
@@ -116,9 +142,23 @@ export function restoreAttempt(s: ClinicalCaseScenario, raw: unknown): TrainingA
   return { formatVersion: 1, id: a.id, scenarioId: s.id, scenarioRevision: s.revision, scenarioSchemaVersion: s.schemaVersion,
     startedAt: a.startedAt, updatedAt: a.updatedAt, stepIndex: a.stepIndex,
     answers: Object.fromEntries(Object.entries(a.answers).map(([id, v]) => {
-      const { angiography, markedLeads } = v.evidence ?? {};
-      const evidence = angiography ? { angiography: { system: angiography.system, laoDeg: angiography.laoDeg, cranDeg: angiography.cranDeg } }
-        : markedLeads ? { markedLeads: [...markedLeads] } : undefined;
+      const { angiography, referenceAngiography, markedLeads } = v.evidence ?? {};
+      const evidence = angiography
+        ? {
+            angiography: { system: angiography.system, laoDeg: angiography.laoDeg, cranDeg: angiography.cranDeg },
+            ...(referenceAngiography
+              ? {
+                  referenceAngiography: {
+                    system: referenceAngiography.system,
+                    laoDeg: referenceAngiography.laoDeg,
+                    cranDeg: referenceAngiography.cranDeg,
+                  },
+                }
+              : {}),
+          }
+        : markedLeads
+          ? { markedLeads: [...markedLeads] }
+          : undefined;
       return [id, { choiceId: v.choiceId, answeredAt: v.answeredAt, ...(evidence && { evidence }) }];
     })), completedAt: a.completedAt };
 }

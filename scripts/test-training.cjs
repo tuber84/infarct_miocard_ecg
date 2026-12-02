@@ -122,3 +122,63 @@ test('Второй случай сохраняет отметки, выбор о
     delete global.localStorage;
   }
 });
+
+test('Практикум КАГ с двумя ракурсами требует отличие углов ≥ 15° и сохраняет оба ракурса', () => {
+  const angioCase = core.ANGIO_LMCA_SPIDER_CASE;
+  assert.deepEqual(core.validateScenario(angioCase), []);
+  let attempt = core.createAttempt(angioCase, 'two-view-attempt', now);
+
+  const view1 = { system: 'LCA', laoDeg: 0, cranDeg: 0 };
+  const closeView = { system: 'LCA', laoDeg: 5, cranDeg: -5 };
+  const spiderView = { system: 'LCA', laoDeg: 45, cranDeg: -30 };
+
+  assert.throws(() => core.answerQuestion(angioCase, attempt, 'spider', now, { angiography: spiderView }));
+  assert.throws(() =>
+    core.answerQuestion(angioCase, attempt, 'spider', now, {
+      angiography: closeView,
+      referenceAngiography: view1,
+    })
+  );
+
+  attempt = core.answerQuestion(angioCase, attempt, 'spider', now, {
+    angiography: spiderView,
+    referenceAngiography: view1,
+  });
+  const restored = core.restoreAttempt(angioCase, JSON.parse(JSON.stringify(attempt)));
+  assert.deepEqual(restored, attempt);
+  const view = core.getTrainingView(angioCase, restored);
+  assert.deepEqual(view.evidence, { angiography: spiderView, referenceAngiography: view1 });
+});
+
+test('Повторение ошибок предлагает парный пример и снимает рекомендацию после верного решения', () => {
+  const wenckA = core.RHYTHM_WENCKEBACH_A;
+  const wenckB = core.RHYTHM_WENCKEBACH_B;
+
+  let a = core.createAttempt(wenckA, 'rhythm-err-1', '2026-12-01T10:00:00.000Z');
+  a = core.answerQuestion(wenckA, a, 'constant-drop', '2026-12-01T10:01:00.000Z');
+  a = core.advanceAttempt(wenckA, a, '2026-12-01T10:01:10.000Z');
+  a = core.answerQuestion(wenckA, a, 'mobitz1', '2026-12-01T10:02:00.000Z');
+  a = core.advanceAttempt(wenckA, a, '2026-12-01T10:02:10.000Z');
+
+  const rec = core.recommendFollowUpScenario(wenckA, a, core.CLINICAL_CASE_SCENARIOS, {
+    [wenckA.id]: [a],
+  });
+  assert.ok(rec);
+  assert.equal(rec.targetScenario.id, wenckB.id);
+  assert.equal(rec.skillTag, 'wenckebach-periodicity');
+
+  const pendingBefore = core.collectPendingErrorRecommendations(core.CLINICAL_CASE_SCENARIOS, {
+    [wenckA.id]: [a],
+  });
+  assert.equal(pendingBefore.some(item => item.skillTag === 'wenckebach-periodicity'), true);
+
+  let b = core.createAttempt(wenckB, 'rhythm-fix-2', '2026-12-01T10:05:00.000Z');
+  b = core.answerQuestion(wenckB, b, 'mobitz1', '2026-12-01T10:06:00.000Z');
+  b = core.advanceAttempt(wenckB, b, '2026-12-01T10:06:10.000Z');
+
+  const pendingAfter = core.collectPendingErrorRecommendations(core.CLINICAL_CASE_SCENARIOS, {
+    [wenckA.id]: [a],
+    [wenckB.id]: [b],
+  });
+  assert.equal(pendingAfter.some(item => item.skillTag === 'wenckebach-periodicity'), false);
+});

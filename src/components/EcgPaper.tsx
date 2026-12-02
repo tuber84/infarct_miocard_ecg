@@ -1,5 +1,6 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Download, GitCompare, Printer, Ruler, ScrollText, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Download, GitCompare, Printer, Ruler, ScrollText, SlidersHorizontal, Sparkles, ZoomIn, ZoomOut } from 'lucide-react';
+import { EXTRA_LEADS, STANDARD_LEADS } from '../core/content/coronaryCases';
 import { getEcgMeasurements } from '../core/ecg/ecgEngine';
 import { CaseId, ExtraLeadId, LeadId, StandardLeadId } from '../core/types';
 import {
@@ -18,6 +19,8 @@ import EcgStComparison from './EcgStComparison';
 
 interface EcgPaperProps extends EcgRecording {
   lockedClinicalSettings?: boolean;
+  hideModelIntervals?: boolean;
+  initialScrollToRhythm?: boolean;
   activeCaseId: CaseId;
   onChangeHeartRate: (hr: number) => void;
   onToggleArtifacts: () => void;
@@ -31,6 +34,7 @@ interface EcgPaperProps extends EcgRecording {
     marked: readonly StandardLeadId[];
     onToggle?: (lead: StandardLeadId) => void;
   };
+  viewportScrollRef?: React.MutableRefObject<{ left: number; top: number }>;
 }
 
 interface CaliperBox {
@@ -44,6 +48,8 @@ const MIN_BASE_PX_PER_MM = 4.2;
 
 const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   lockedClinicalSettings = false,
+  hideModelIntervals = false,
+  initialScrollToRhythm = false,
   activeCaseId,
   leadProfiles,
   stageMods,
@@ -58,6 +64,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   exportMeta,
   extraLeads,
   leadMarking,
+  viewportScrollRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const paperViewportRef = useRef<HTMLDivElement>(null);
@@ -75,6 +82,8 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   const [snapshot, setSnapshot] = useState<EcgSnapshot | null>(null);
   const [comparisonLead, setComparisonLead] = useState<LeadId>('II');
   const [viewportWidth, setViewportWidth] = useState<number>(0);
+  const [focusedLead, setFocusedLead] = useState<LeadId | null>(null);
+  const [showMobileOptions, setShowMobileOptions] = useState(false);
   const pointerIdRef = useRef<number | null>(null);
   const previousCaliperRef = useRef<CaliperBox | null>(null);
   const zoomRef = useRef(zoom);
@@ -89,6 +98,11 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
       const next = Math.floor(rawWidth);
       if (next > 0) {
         setViewportWidth((prev) => (Math.abs(next - prev) >= 2 ? next : prev));
+        if (viewportScrollRef?.current) {
+          const { left, top } = viewportScrollRef.current;
+          if (left > 0 && Math.abs(el.scrollLeft - left) > 2) el.scrollLeft = left;
+          if (top > 0 && Math.abs(el.scrollTop - top) > 2) el.scrollTop = top;
+        }
       }
     };
     syncWidth(el.clientWidth);
@@ -99,7 +113,7 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [viewportScrollRef]);
 
   const totalPaperMmX = 264;
   const rowsCount = layout === '3x4' ? 4 : 6;
@@ -411,6 +425,86 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
   // Изменение скорости, усиления или раскладки меняет смысл рамки: начинаем измерение заново.
   useEffect(() => { setCaliper(null); pointerIdRef.current = null; }, [speedMmSec, gainMmMv, layout, showExtraRow, extraLeads, leadProfiles, stageMods, heartRate]);
 
+  const activeExtraLeads = useMemo(
+    () => (extraLeads ?? EXTRA_LEADS) as readonly ExtraLeadId[],
+    [extraLeads]
+  );
+
+  const scrollToFocusedLead = useCallback((lead: LeadId) => {
+    const vp = paperViewportRef.current;
+    if (!vp) return;
+    const grid = layout === '3x4' ? GRID_3X4 : GRID_6X2;
+    let targetRow = -1;
+    let targetCol = -1;
+    let colsInRow = grid[0].length;
+    for (let r = 0; r < grid.length; r++) {
+      const c = grid[r].indexOf(lead);
+      if (c >= 0) {
+        targetRow = r;
+        targetCol = c;
+        colsInRow = grid[r].length;
+        break;
+      }
+    }
+    if (targetRow < 0 && showExtraRow) {
+      const extraIdx = activeExtraLeads.indexOf(lead as ExtraLeadId);
+      if (extraIdx >= 0) {
+        targetRow = rowsCount;
+        targetCol = extraIdx;
+        colsInRow = activeExtraLeads.length;
+      }
+    }
+    if (targetRow < 0 || targetCol < 0) return;
+    const leftMm = 14 + targetCol * (250 / colsInRow);
+    const topMm = 12 + targetRow * rowHeightMm;
+    const nextLeft = Math.max(0, leftMm * pxPerMm - 10);
+    const nextTop = Math.max(0, topMm * pxPerMm - 8);
+    vp.scrollLeft = nextLeft;
+    vp.scrollTop = nextTop;
+    if (viewportScrollRef) {
+      viewportScrollRef.current = { left: nextLeft, top: nextTop };
+    }
+  }, [layout, showExtraRow, activeExtraLeads, rowsCount, rowHeightMm, pxPerMm, viewportScrollRef]);
+
+  useEffect(() => {
+    if (!focusedLead) return;
+    const id = requestAnimationFrame(() => scrollToFocusedLead(focusedLead));
+    return () => cancelAnimationFrame(id);
+  }, [focusedLead, scrollToFocusedLead]);
+
+  useEffect(() => {
+    if (!showExtraRow && focusedLead && !STANDARD_LEADS.includes(focusedLead as StandardLeadId)) {
+      setFocusedLead(null);
+    }
+  }, [showExtraRow, focusedLead]);
+
+  const scrollToRhythmStrip = useCallback(() => {
+    const vp = paperViewportRef.current;
+    if (!vp || layout !== '3x4') return;
+    setFocusedLead(null);
+    const rhythmTopMm = 12 + 3 * rowHeightMm;
+    const nextTop = Math.max(0, rhythmTopMm * pxPerMm - 8);
+    vp.scrollLeft = 0;
+    vp.scrollTop = nextTop;
+    if (viewportScrollRef) {
+      viewportScrollRef.current = { left: 0, top: nextTop };
+    }
+  }, [layout, rowHeightMm, pxPerMm, viewportScrollRef]);
+
+  const appliedRhythmFocusRef = useRef(false);
+  useEffect(() => {
+    if (!initialScrollToRhythm || appliedRhythmFocusRef.current) return;
+    if (viewportScrollRef?.current && (viewportScrollRef.current.top > 2 || viewportScrollRef.current.left > 2)) {
+      appliedRhythmFocusRef.current = true;
+      return;
+    }
+    const id = requestAnimationFrame(() => {
+      scrollToRhythmStrip();
+      appliedRhythmFocusRef.current = true;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [initialScrollToRhythm, scrollToRhythmStrip, viewportScrollRef]);
+
   const caliperStats = (() => {
     if (!caliper) return null;
     const dxMm = Math.abs(caliper.x2 - caliper.x1);
@@ -463,200 +557,242 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
     });
   };
 
+  const secondaryToolbarControls = (
+    <>
+      {!lockedClinicalSettings && (
+        <button
+          type="button"
+          onClick={onToggleExtraRow}
+          className={`px-2 py-0.5 font-bold ${
+            showExtraRow ? 'syngo-btn-amber' : 'syngo-btn'
+          }`}
+        >
+          + V3R/V4R, V7–V9
+        </button>
+      )}
+
+      {!lockedClinicalSettings && (
+        <button
+          type="button"
+          onClick={onToggleArtifacts}
+          className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+            options.artifacts ? 'syngo-btn-active' : 'syngo-btn'
+          }`}
+        >
+          <Sparkles className="h-3 w-3" />
+          Артефакты
+        </button>
+      )}
+
+      <button
+        type="button"
+        onClick={() => setPaperTexture((v) => !v)}
+        title="Реалистичная термобумага: зерно и неравномерный тон (косметический слой, на измерения не влияет)"
+        className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+          paperTexture ? 'syngo-btn-active' : 'syngo-btn'
+        }`}
+      >
+        <ScrollText className="h-3 w-3" />
+        Бумага
+      </button>
+
+      {!lockedClinicalSettings && (
+        <>
+          <button
+            type="button"
+            onClick={captureSnapshot}
+            title="Зафиксировать текущую кривую как синий пунктирный контур «Было» для сравнения динамики"
+            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
+              snapshot ? 'syngo-btn-blue' : 'syngo-btn'
+            }`}
+          >
+            <GitCompare className="h-3 w-3" />
+            {snapshot ? 'Обновить «Было»' : 'Зафиксировать «Было»'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportPng('clean')}
+            title="Скачать PNG-плёнку высокого разрешения без диагноза (раздатка для обучения)"
+            className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+          >
+            <Download className="h-3 w-3" />
+            PNG (чистая)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleExportPng('annotated')}
+            title="Скачать PNG-плёнку с названием сценария, артерией и критериями ЭКГ"
+            className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+          >
+            <Download className="h-3 w-3" />
+            PNG (разбор)
+          </button>
+
+          <button
+            type="button"
+            onClick={() => window.print()}
+            title="Распечатать ленту на лист А4 (альбомная ориентация)"
+            className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+          >
+            <Printer className="h-3 w-3" />
+            Печать
+          </button>
+        </>
+      )}
+    </>
+  );
+
   return (
     <div className="ecg-paper syngo-panel min-w-0 rounded-md border shadow-sm transition-colors">
-      <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-slate-300/60 px-3 py-2 dark:border-slate-700/70">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
-            Симуляция 12 отведений
-          </span>
-
-          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setLayout('3x4')}
-              className={`px-2 py-0.5 font-bold ${
-                layout === '3x4' ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              3×4 + ритм
-            </button>
-            <button
-              type="button"
-              onClick={() => setLayout('6x2')}
-              className={`px-2 py-0.5 font-bold ${
-                layout === '6x2' ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              6×2
-            </button>
-          </div>
-
-          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setGainMmMv(10)}
-              className={`px-2 py-0.5 font-bold ${
-                gainMmMv === 10 ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              10 мм/мВ
-            </button>
-            <button
-              type="button"
-              onClick={() => setGainMmMv(5)}
-              className={`px-2 py-0.5 font-bold ${
-                gainMmMv === 5 ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              5 мм/мВ
-            </button>
-          </div>
-
-          <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => setSpeedMmSec(25)}
-              className={`px-2 py-0.5 font-bold ${
-                speedMmSec === 25 ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              25 мм/с
-            </button>
-            <button
-              type="button"
-              onClick={() => setSpeedMmSec(50)}
-              className={`px-2 py-0.5 font-bold ${
-                speedMmSec === 50 ? 'syngo-btn-red' : 'syngo-btn'
-              }`}
-            >
-              50 мм/с
-            </button>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-          {!lockedClinicalSettings && <button
-            type="button"
-            onClick={onToggleExtraRow}
-            className={`px-2 py-0.5 font-bold ${
-              showExtraRow ? 'syngo-btn-amber' : 'syngo-btn'
-            }`}
-          >
-            + V3R/V4R, V7–V9
-          </button>}
-
-          {!lockedClinicalSettings && <button
-            type="button"
-            onClick={onToggleArtifacts}
-            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
-              options.artifacts ? 'syngo-btn-active' : 'syngo-btn'
-            }`}
-          >
-            <Sparkles className="h-3 w-3" />
-            Артефакты
-          </button>}
-
-          <button
-            type="button"
-            onClick={() => setPaperTexture((v) => !v)}
-            title="Реалистичная термобумага: зерно и неравномерный тон (косметический слой, на измерения не влияет)"
-            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
-              paperTexture ? 'syngo-btn-active' : 'syngo-btn'
-            }`}
-          >
-            <ScrollText className="h-3 w-3" />
-            Бумага
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setCaliperEnabled((v) => {
-                if (v) setCaliper(null);
-                return !v;
-              });
-            }}
-            className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
-              caliperEnabled ? 'syngo-btn-blue' : 'syngo-btn'
-            }`}
-          >
-            <Ruler className="h-3 w-3" />
-            Калипер
-          </button>
-
-          {!lockedClinicalSettings && (
-            <>
+      {/* Панель инструментов чтения и калипер непосредственно у бумаги */}
+      <div className="no-print syngo-panel border-b border-slate-300/60 md:sticky md:top-0 md:z-20 dark:border-slate-700/70">
+        <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={captureSnapshot}
-                title="Зафиксировать текущую кривую как синий пунктирный контур «Было» для сравнения динамики"
-                className={`flex items-center gap-1 px-2 py-0.5 font-bold ${
-                  snapshot ? 'syngo-btn-blue' : 'syngo-btn'
+                onClick={() => setSpeedMmSec(25)}
+                className={`px-2 py-0.5 font-bold ${
+                  speedMmSec === 25 ? 'syngo-btn-red' : 'syngo-btn'
                 }`}
               >
-                <GitCompare className="h-3 w-3" />
-                {snapshot ? 'Обновить «Было»' : 'Зафиксировать «Было»'}
+                25 мм/с
               </button>
-
               <button
                 type="button"
-                onClick={() => handleExportPng('clean')}
-                title="Скачать PNG-плёнку высокого разрешения без диагноза (раздатка для обучения)"
-                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+                onClick={() => setSpeedMmSec(50)}
+                className={`px-2 py-0.5 font-bold ${
+                  speedMmSec === 50 ? 'syngo-btn-red' : 'syngo-btn'
+                }`}
               >
-                <Download className="h-3 w-3" />
-                PNG (чистая)
+                50 мм/с
               </button>
+            </div>
 
+            <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
               <button
                 type="button"
-                onClick={() => handleExportPng('annotated')}
-                title="Скачать PNG-плёнку с названием сценария, артерией и критериями ЭКГ"
-                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+                onClick={() => setGainMmMv(10)}
+                className={`px-2 py-0.5 font-bold ${
+                  gainMmMv === 10 ? 'syngo-btn-red' : 'syngo-btn'
+                }`}
               >
-                <Download className="h-3 w-3" />
-                PNG (разбор)
+                10 мм/мВ
               </button>
-
               <button
                 type="button"
-                onClick={() => window.print()}
-                title="Распечатать ленту на лист А4 (альбомная ориентация)"
-                className="syngo-btn flex items-center gap-1 px-2 py-0.5 font-bold"
+                onClick={() => setGainMmMv(5)}
+                className={`px-2 py-0.5 font-bold ${
+                  gainMmMv === 5 ? 'syngo-btn-red' : 'syngo-btn'
+                }`}
               >
-                <Printer className="h-3 w-3" />
-                Печать
+                5 мм/мВ
               </button>
-            </>
-          )}
+            </div>
 
-          <div className="syngo-card flex items-center gap-0.5 px-1 py-0.5">
+            <div className="syngo-card flex items-center gap-0.5 px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.15).toFixed(2)))}
+                className="syngo-btn p-0.5"
+                title="Уменьшить"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom(1)}
+                className="px-1.5 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
+                className="syngo-btn p-0.5"
+                title="Увеличить"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.15).toFixed(2)))}
-              className="syngo-btn p-0.5"
-              title="Уменьшить"
+              onClick={() => {
+                setCaliperEnabled((v) => {
+                  if (v) setCaliper(null);
+                  return !v;
+                });
+              }}
+              className={`flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold ${
+                caliperEnabled ? 'syngo-btn-blue' : 'syngo-btn'
+              }`}
             >
-              <ZoomOut className="h-3.5 w-3.5" />
+              <Ruler className="h-3 w-3" />
+              Калипер
             </button>
+
+            <div className="syngo-card flex gap-0.5 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setLayout('3x4')}
+                className={`px-2 py-0.5 font-bold ${
+                  layout === '3x4' ? 'syngo-btn-red' : 'syngo-btn'
+                }`}
+              >
+                3×4 + ритм
+              </button>
+              <button
+                type="button"
+                onClick={() => setLayout('6x2')}
+                className={`px-2 py-0.5 font-bold ${
+                  layout === '6x2' ? 'syngo-btn-red' : 'syngo-btn'
+                }`}
+              >
+                6×2
+              </button>
+            </div>
+
             <button
               type="button"
-              onClick={() => setZoom(1)}
-              className="px-1.5 font-mono text-[11px] font-bold text-slate-800 dark:text-slate-100"
+              aria-expanded={showMobileOptions}
+              onClick={() => setShowMobileOptions((v) => !v)}
+              className={`flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold md:hidden ${
+                showMobileOptions ? 'syngo-btn-active' : 'syngo-btn'
+              }`}
             >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.6, +(z + 0.15).toFixed(2)))}
-              className="syngo-btn p-0.5"
-              title="Увеличить"
-            >
-              <ZoomIn className="h-3.5 w-3.5" />
+              <SlidersHorizontal className="h-3 w-3" />
+              Опции ленты
             </button>
           </div>
+
+          <div className="hidden flex-wrap items-center gap-1.5 text-[11px] md:flex">
+            {secondaryToolbarControls}
+          </div>
         </div>
+
+        {showMobileOptions && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-300/60 px-2.5 py-1.5 text-[11px] md:hidden dark:border-slate-700/70">
+            {secondaryToolbarControls}
+          </div>
+        )}
+
+        {caliperEnabled && (
+          <div data-caliper-readout role="status" className="mx-2.5 mb-1.5 flex items-center gap-2 rounded-md border border-blue-200 bg-blue-950/95 px-2.5 py-1 text-xs font-medium text-white shadow-sm sm:mx-3">
+            <Ruler className="h-3.5 w-3.5 shrink-0 text-blue-300" />
+            {caliperStats && (Number(caliperStats.dxMm) > 0.2 || Number(caliperStats.dyMm) > 0.2) ? (
+              <span className="font-mono">
+                Δt = {caliperStats.dtMs} мс ({caliperStats.dxMm} мм)
+                {caliperStats.estBpm ? ` · ~${caliperStats.estBpm} уд/мин` : ''} | ΔU ={' '}
+                {caliperStats.dyMm} мм ({caliperStats.dMv} мВ)
+              </span>
+            ) : (
+              <span>P / QRS — начала, J — конец QRS, Tк — конец T. Растяните рамку для измерения.</span>
+            )}
+          </div>
+        )}
       </div>
 
       {snapshot && (
@@ -672,19 +808,111 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
         />
       )}
 
-      <div className="no-print flex flex-wrap gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 md:hidden dark:border-slate-800 dark:bg-slate-800/80" aria-label="Переход к отведениям">
-        {(layout === '3x4' ? ['I–III', 'aVR–aVF', 'V1–V3', 'V4–V6'] : ['I–aVF', 'V1–V6']).map((label, index) =>
-          <button key={label} className="rounded border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200" onClick={() => {
-            if (paperViewportRef.current) paperViewportRef.current.scrollLeft = index * 250 / (layout === '3x4' ? 4 : 2) * pxPerMm;
-          }}>{label}</button>)}
-        {showExtraRow && <button type="button" className="rounded border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          onClick={() => {
-            if (paperViewportRef.current) paperViewportRef.current.scrollLeft = 0;
-            stageRef.current?.querySelector('[data-extra-leads-start]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
-          }}>Доп. отведения</button>}
+      {/* Мобильная навигация по группам и фокус на выбранном отведении */}
+      <div className="no-print space-y-1.5 border-b border-slate-200 bg-slate-50 px-2.5 py-1.5 md:hidden dark:border-slate-800 dark:bg-slate-800/80" aria-label="Переход к отведениям">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(layout === '3x4' ? ['I–III', 'aVR–aVF', 'V1–V3', 'V4–V6'] : ['I–aVF', 'V1–V6']).map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              onClick={() => {
+                setFocusedLead(null);
+                if (paperViewportRef.current) {
+                  const left = index * 250 / (layout === '3x4' ? 4 : 2) * pxPerMm;
+                  paperViewportRef.current.scrollLeft = left;
+                  if (viewportScrollRef) viewportScrollRef.current.left = left;
+                }
+              }}
+            >
+              {label}
+            </button>
+          ))}
+          {layout === '3x4' && (
+            <button
+              type="button"
+              onClick={scrollToRhythmStrip}
+              className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              Ритм II (10 с)
+            </button>
+          )}
+          {showExtraRow && (
+            <button
+              type="button"
+              className="rounded border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              onClick={() => {
+                setFocusedLead(null);
+                if (paperViewportRef.current) paperViewportRef.current.scrollLeft = 0;
+                stageRef.current?.querySelector('[data-extra-leads-start]')?.scrollIntoView({ block: 'center', inline: 'nearest' });
+              }}
+            >
+              Доп. отведения
+            </button>
+          )}
+          {focusedLead && (
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedLead(null);
+                if (paperViewportRef.current) {
+                  paperViewportRef.current.scrollTop = 0;
+                  if (viewportScrollRef) viewportScrollRef.current.top = 0;
+                }
+              }}
+              className="syngo-btn-red ml-auto px-2.5 py-1.5 text-xs font-bold"
+            >
+              Вся лента
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+          <span className="shrink-0 text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+            Фокус:
+          </span>
+          {[...STANDARD_LEADS, ...(showExtraRow ? activeExtraLeads : [])].map((lid) => {
+            const active = focusedLead === lid;
+            return (
+              <button
+                key={lid}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setFocusedLead((prev) => (prev === lid ? null : lid))}
+                className={`shrink-0 rounded px-2 py-1 text-[11px] font-bold ${
+                  active
+                    ? 'syngo-btn-active'
+                    : 'border border-slate-300/80 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                }`}
+              >
+                {lid}
+              </button>
+            );
+          })}
+        </div>
       </div>
-      <p className="px-3 py-2 text-xs text-slate-600 md:hidden dark:text-slate-400">{caliperEnabled ? 'Проведите пальцем по ЭКГ для измерения. Двумя пальцами меняйте масштаб. Для прокрутки выключите калипер.' : 'Листайте ленту по горизонтали. Разведите или сведите два пальца для изменения масштаба.'}</p>
-      <div ref={paperViewportRef} data-ecg-viewport className="relative max-w-full overflow-x-auto bg-slate-100 dark:bg-slate-950/60">
+
+      <p className="px-3 py-1 text-[11px] text-slate-600 md:hidden dark:text-slate-400">
+        {caliperEnabled
+          ? 'Проведите пальцем по ЭКГ для измерения. Двумя пальцами меняйте масштаб. Для прокрутки выключите калипер.'
+          : 'Листайте ленту по горизонтали. Разведите или сведите два пальца для изменения масштаба.'}
+      </p>
+
+      <div
+        ref={paperViewportRef}
+        data-ecg-viewport
+        onScroll={(e) => {
+          if (viewportScrollRef) {
+            viewportScrollRef.current = {
+              left: e.currentTarget.scrollLeft,
+              top: e.currentTarget.scrollTop,
+            };
+          }
+        }}
+        className={`relative max-w-full bg-slate-100 dark:bg-slate-950/60 ${
+          focusedLead ? 'max-md:max-h-[220px] overflow-auto' : 'overflow-x-auto'
+        }`}
+      >
         <div ref={stageRef} className="relative mx-auto block w-fit bg-[#fff9f9] shadow-sm">
           <canvas
             ref={canvasRef}
@@ -737,51 +965,42 @@ const EcgPaperComponent: React.FC<EcgPaperProps> = ({
         </div>
 
       </div>
-        {caliperEnabled && (
-          <div data-caliper-readout role="status" className="m-2 flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-950/90 px-3 py-1 text-xs font-medium text-white shadow-md">
-            <Ruler className="h-3.5 w-3.5 text-blue-300" />
-            {caliperStats && (Number(caliperStats.dxMm) > 0.2 || Number(caliperStats.dyMm) > 0.2) ? (
-              <span className="font-mono">
-                Δt = {caliperStats.dtMs} мс ({caliperStats.dxMm} мм)
-                {caliperStats.estBpm ? ` · ~${caliperStats.estBpm} уд/мин` : ''} | ΔU ={' '}
-                {caliperStats.dyMm} мм ({caliperStats.dMv} мВ)
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-300">
+        {hideModelIntervals ? (
+          <div className="text-[11.5px] font-medium text-slate-600 dark:text-slate-300">
+            Самостоятельное измерение: используйте калипер и скорость 25/50 мм/с (точные интервалы модели откроются после ответа).
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-4 font-mono text-[11.5px]">
+            <span title="Границы волн заданы генератором; это не автоматическое измерение клинической ЭКГ.">Интервалы модели:</span>
+            <span>
+              <strong className="text-slate-800 dark:text-slate-100">ЧСС:</strong> {measurements.hr} уд/мин
+            </span>
+            <span>
+              <strong className="text-slate-800 dark:text-slate-100">PR:</strong>{' '}
+              {options.aivr
+                ? '— (РИА)'
+                : options.rhythmDisorder === 'wenckebach'
+                  ? '162→268 мс (Мобитц I)'
+                  : options.rhythmDisorder === 'av_block_1'
+                    ? '248 мс (АВ-блок I ст.)'
+                    : `${measurements.prMs} мс`}
+            </span>
+            <span>
+              <strong className="text-slate-800 dark:text-slate-100">QRS:</strong> {measurements.qrsMs} мс
+            </span>
+            <span>
+              <strong className="text-slate-800 dark:text-slate-100">QT/QTc (Базетт):</strong> {measurements.qtMs}/
+              {measurements.qtcMs} мс
+            </span>
+            {!options.aivr && options.rhythmDisorder === 'pvc' && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
+                + ЖЭС (PVC)
               </span>
-            ) : (
-              <span>P / QRS — начала, J — конец QRS, Tк — конец T. Растяните рамку для измерения.</span>
             )}
           </div>
         )}
-
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-800/70 dark:text-slate-300">
-        <div className="flex flex-wrap items-center gap-4 font-mono text-[11.5px]">
-          <span title="Границы волн заданы генератором; это не автоматическое измерение клинической ЭКГ.">Интервалы модели:</span>
-          <span>
-            <strong className="text-slate-800 dark:text-slate-100">ЧСС:</strong> {measurements.hr} уд/мин
-          </span>
-          <span>
-            <strong className="text-slate-800 dark:text-slate-100">PR:</strong>{' '}
-            {options.aivr
-              ? '— (РИА)'
-              : options.rhythmDisorder === 'wenckebach'
-                ? '162→268 мс (Мобитц I)'
-                : options.rhythmDisorder === 'av_block_1'
-                  ? '248 мс (АВ-блок I ст.)'
-                  : `${measurements.prMs} мс`}
-          </span>
-          <span>
-            <strong className="text-slate-800 dark:text-slate-100">QRS:</strong> {measurements.qrsMs} мс
-          </span>
-          <span>
-            <strong className="text-slate-800 dark:text-slate-100">QT/QTc (Базетт):</strong> {measurements.qtMs}/
-            {measurements.qtcMs} мс
-          </span>
-          {!options.aivr && options.rhythmDisorder === 'pvc' && (
-            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10.5px] font-bold text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
-              + ЖЭС (PVC)
-            </span>
-          )}
-
-        </div>
 
         {!lockedClinicalSettings && <div className="no-print flex items-center gap-2">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">ЧСС:</span>
