@@ -1214,6 +1214,74 @@ app.whenReady().then(async () => {
       byText('Дежурство №1 · Боль в груди').click(); await wait();
     })()`);
     results.stage4Verified = 'Проверены разделы Дежурства (№5 архивная ЭКГ), Широкий QRS (V1+V6 и калипер), Длинная лента (повторение ошибки) и Практикум КАГ (два ракурса)';
+
+    // Раздел аритмий в «Физиологии» на ПК и телефоне
+    await win.webContents.executeJavaScript(`(async () => {
+      const openWorkspace = ${openWorkspace.toString()};
+      const wait = (ms = 160) => new Promise(r => setTimeout(r, ms));
+      const check = (ok, m) => { if (!ok) throw new Error(m); };
+      const byText = (t) => [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === t);
+
+      await openWorkspace('Физиология'); await wait();
+      byText('Аритмии и АВ-блокады').click(); await wait();
+      const phys = document.querySelector('section[aria-labelledby="physiology-title"]');
+      const cs = [...phys.querySelectorAll('canvas')];
+      check(cs.length === 2, 'В Физиологии аритмий должно оставаться 2 холста');
+      check(phys.innerText.includes('Фибрилляция предсердий'), 'Не открылась Фибрилляция предсердий');
+      check(Boolean(phys.querySelector('[data-physiology-key-card="true"]')), 'Нет шпаргалки ключевых признаков в правой колонке');
+      const strip = phys.querySelector('[data-physiology-ecg-strip="true"]');
+      check(Boolean(strip && strip.querySelector('svg')), 'Нет реалистичной SVG ЭКГ-плёнки в Физиологии');
+    })()`);
+    fs.writeFileSync(path.join(outputDir, 'physiology-afib.png'), (await win.webContents.capturePage()).toPNG());
+
+    await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms = 160) => new Promise(r => setTimeout(r, ms));
+      const check = (ok, m) => { if (!ok) throw new Error(m); };
+      const byText = (t) => [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === t);
+      const phys = document.querySelector('section[aria-labelledby="physiology-title"]');
+      const cs = [...phys.querySelectorAll('canvas')];
+
+      for (const name of ['Трепетание предсердий', 'АВУРТ (СВТ)', 'АВ-блокада II (Венкебах)', 'Полная АВ-блокада III', 'ЖЭС (экстрасистолия)', 'Фибрилляция желудочков', 'Желудочковая тахикардия']) {
+        const before = cs.map(c => c.toDataURL());
+        byText(name).click(); await wait();
+        check(cs.some((c, i) => c.toDataURL() !== before[i]), 'Холсты не обновились при выборе ' + name);
+      }
+      const range = phys.querySelector('input[type="range"]');
+      const tBefore = range.value;
+      byText('Воспроизвести').click(); await wait(220);
+      check(range.value !== tBefore, 'Анимация аритмии не движет курсор');
+      byText('Пауза').click(); await wait();
+      byText('V1 + V6').click(); await wait();
+      check(phys.innerText.includes('Синхронно V1 и V6'), 'Не включилось сравнение V1 + V6 в аритмии');
+
+      // Проверка плёнки (Полоса ритма II 10 с, 50 мм/с, Линейка)
+      const strip = phys.querySelector('[data-physiology-ecg-strip="true"]');
+      byText('Полоса ритма II (10 с)').click(); await wait();
+      byText('50 мм/с').click(); await wait();
+      byText('Линейка').click(); await wait();
+      check(Boolean(strip.querySelector('[data-strip-ruler-readout="true"]')), 'Не включилась линейка на плёнке Физиологии');
+      strip.scrollIntoView({ block: 'center' }); await wait(160);
+    })()`);
+    fs.writeFileSync(path.join(outputDir, 'physiology-strip.png'), (await win.webContents.capturePage()).toPNG());
+    await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms = 120) => new Promise(r => setTimeout(r, ms));
+      const byText = (t) => [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === t);
+      byText('Линейка')?.click(); await wait();
+      byText('25 мм/с')?.click(); await wait();
+      byText('3 канала (II · V1 · V6, 6 с)')?.click(); await wait();
+    })()`);
+
+    await setViewport(390, 844);
+    await win.webContents.executeJavaScript(`(async () => {
+      const wait = (ms = 160) => new Promise(r => setTimeout(r, ms));
+      const check = (ok, m) => { if (!ok) throw new Error(m); };
+      const byText = (t) => [...document.querySelectorAll('button')].find(b => b.getClientRects().length && b.textContent.trim() === t);
+      check(document.documentElement.scrollWidth <= window.innerWidth + 1, 'Аритмии в Физиологии расширяют телефон: ' + document.documentElement.scrollWidth);
+      byText('Проведение').click(); await wait();
+      byText('Норма').click(); await wait();
+      check(document.querySelector('section[aria-labelledby="physiology-title"]').innerText.includes('88 мс'), 'Не восстановилась норма проведения');
+    })()`);
+    results.arrhythmiaPhysiologyVerified = 'Проверены 8 аритмий и АВ-блокад в Физиологии на ПК (включая V1+V6 и анимацию) и на телефоне 390px';
     win.webContents.debugger.detach();
     fs.writeFileSync(path.join(outputDir, 'result.json'), JSON.stringify({ ...results, errors }, null, 2));
     console.log(JSON.stringify({ outputDir, ...results, errors }));

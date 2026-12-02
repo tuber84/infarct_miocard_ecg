@@ -1,14 +1,29 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
 import { CORONARY_CASES } from '../core/content/coronaryCases';
+import {
+  ARRHYTHMIA_ORDER,
+  ARRHYTHMIA_SCENARIOS,
+  PHYSIOLOGY_KEY_CARDS,
+  buildArrhythmiaTrace,
+  getArrhythmiaHeartState,
+  getArrhythmiaPhase,
+  type ArrhythmiaHeartState,
+  type ArrhythmiaPhase,
+  type ArrhythmiaScenarioMeta,
+  type PhysiologyArrhythmiaId,
+  type PhysiologyLead,
+  type PhysiologyStripSource,
+} from '../core/ecg/arrhythmiaPhysiology';
+import { PhysiologyEcgStrip } from './PhysiologyEcgStrip';
 import { computeStageModifiers, getBeatTiming, sampleBeatMv } from '../core/ecg/ecgEngine';
 import type { LeadShiftProfile, QrsPattern } from '../core/types';
 
 const HEART_RATE = 72;
 const RR = 60 / HEART_RATE;
 const milliseconds = (seconds: number) => Math.round(seconds * 1000);
-const LEADS = ['II', 'V1', 'V6'] as const;
-type PhysiologyLead = typeof LEADS[number];
+const LEADS: readonly PhysiologyLead[] = ['II', 'V1', 'V6'] as const;
+type PhysiologySection = 'conduction' | 'arrhythmias';
 type Timing = ReturnType<typeof getBeatTiming>;
 
 const scenarios = {
@@ -103,6 +118,7 @@ function drawTrace(
   context: CanvasRenderingContext2D,
   signal: number[],
   x: (seconds: number) => number,
+  durationSec: number,
   baseline: number,
   pxPerMv: number,
   strokeStyle: string,
@@ -113,7 +129,7 @@ function drawTrace(
   context.lineJoin = 'round';
   context.beginPath();
   signal.forEach((mv, index) => {
-    const px = x(RR * index / (signal.length - 1));
+    const px = x(durationSec * index / (signal.length - 1));
     const py = baseline - mv * pxPerMv;
     if (index === 0) context.moveTo(px, py);
     else context.lineTo(px, py);
@@ -158,6 +174,7 @@ function drawEcg(
       context,
       comparePair.v1,
       x,
+      RR,
       48,
       23,
       v1Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
@@ -167,6 +184,7 @@ function drawEcg(
       context,
       comparePair.v6,
       x,
+      RR,
       113,
       23,
       v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
@@ -180,7 +198,7 @@ function drawEcg(
     context.fillStyle = v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#94a3b8' : '#53687e');
     context.fillText(v6Active ? 'V6 ●' : 'V6', 6, 90);
   } else {
-    drawTrace(context, signal, x, 79, 38, dark ? '#dceeff' : '#102f51', 2);
+    drawTrace(context, signal, x, RR, 79, 38, dark ? '#dceeff' : '#102f51', 2);
   }
 
   context.strokeStyle = dark ? '#f9d281' : '#9b611a';
@@ -218,6 +236,108 @@ function drawEcg(
     context.lineTo(end, interval.y - 4);
     context.stroke();
     context.fillText(interval.label, (start + end) / 2, interval.y + 16);
+  }
+}
+
+function drawArrhythmiaEcg(
+  context: CanvasRenderingContext2D,
+  time: number,
+  phase: ArrhythmiaPhase,
+  meta: ArrhythmiaScenarioMeta,
+  dark: boolean,
+  signal: number[],
+  comparePair?: { activeLead: PhysiologyLead; v1: number[]; v6: number[] }
+) {
+  const dur = meta.durationSec;
+  const x = (seconds: number) => 22 + (seconds / dur) * 536;
+  context.clearRect(0, 0, 580, 202);
+  context.fillStyle = dark ? '#101a2c' : '#f8fbff';
+  context.fillRect(0, 0, 580, 202);
+  for (let offset = 0; offset <= 580; offset += 13) {
+    context.fillStyle = offset % 65 === 0 ? (dark ? '#2f435d' : '#c6d8ea') : (dark ? '#1d2c42' : '#e3edf7');
+    context.fillRect(offset, 0, 1, 148);
+    if (offset < 148) context.fillRect(0, offset, 580, 1);
+  }
+  context.fillStyle = phase.color + (dark ? '38' : '2c');
+  context.fillRect(x(phase.start), 0, x(phase.end) - x(phase.start), 148);
+
+  if (comparePair) {
+    context.strokeStyle = dark ? '#2a3c59' : '#cbd9e8';
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(0, 76);
+    context.lineTo(580, 76);
+    context.stroke();
+
+    const v1Active = comparePair.activeLead === 'V1';
+    const v6Active = comparePair.activeLead === 'V6';
+    drawTrace(
+      context,
+      comparePair.v1,
+      x,
+      dur,
+      46,
+      20,
+      v1Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
+      v1Active ? 2.1 : 1.4
+    );
+    drawTrace(
+      context,
+      comparePair.v6,
+      x,
+      dur,
+      115,
+      20,
+      v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#64748b' : '#6b8199'),
+      v6Active ? 2.1 : 1.4
+    );
+
+    context.textAlign = 'left';
+    context.font = 'bold 12px system-ui';
+    context.fillStyle = v1Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#94a3b8' : '#53687e');
+    context.fillText(v1Active ? 'V1 ●' : 'V1', 6, 17);
+    context.fillStyle = v6Active ? (dark ? '#93c5fd' : '#0f3d75') : (dark ? '#94a3b8' : '#53687e');
+    context.fillText(v6Active ? 'V6 ●' : 'V6', 6, 92);
+  } else {
+    drawTrace(context, signal, x, dur, 79, 34, dark ? '#dceeff' : '#102f51', 2);
+  }
+
+  // Маркеры ключевых феноменов на ленте аритмии
+  context.textAlign = 'center';
+  context.font = 'bold 11.5px system-ui';
+  context.fillStyle = dark ? '#e2e8f0' : '#1e3a5f';
+  for (const m of meta.markers) {
+    const mx = x(m.timeSec);
+    const my = comparePair ? 14 : Math.round((m.yFrac ?? 0.14) * 148);
+    context.fillText(m.label, mx, my);
+  }
+
+  // Курсор текущего времени
+  context.strokeStyle = dark ? '#f9d281' : '#9b611a';
+  context.lineWidth = 1.6;
+  context.beginPath();
+  context.moveTo(x(time), 0);
+  context.lineTo(x(time), 148);
+  context.stroke();
+
+  // Шкала времени внизу (каждые 0.5 с)
+  context.strokeStyle = dark ? '#475569' : '#94a3b8';
+  context.lineWidth = 1.2;
+  context.beginPath();
+  context.moveTo(x(0), 166);
+  context.lineTo(x(dur), 166);
+  for (let sec = 0; sec <= dur + 0.01; sec += 0.5) {
+    const sx = x(Math.min(sec, dur));
+    context.moveTo(sx, 162);
+    context.lineTo(sx, 170);
+  }
+  context.stroke();
+
+  context.fillStyle = dark ? '#cbd5e1' : '#334155';
+  context.font = 'bold 11.5px system-ui';
+  for (let sec = 0; sec <= dur + 0.01; sec += 0.5) {
+    const clamped = Math.min(sec, dur);
+    context.fillText(`${clamped.toFixed(1)} с`, x(clamped), 186);
   }
 }
 
@@ -351,8 +471,268 @@ function drawHeart(context: CanvasRenderingContext2D, phase: Phase, progress: nu
   }
 }
 
+function drawLoopArrow(
+  context: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+  phase: number,
+  color: string,
+  lineWidth = 3
+) {
+  const angle = phase * Math.PI * 2;
+  context.save();
+  context.strokeStyle = color;
+  context.lineWidth = lineWidth;
+  context.beginPath();
+  context.arc(cx, cy, r, angle, angle + Math.PI * 1.45);
+  context.stroke();
+
+  const tipAngle = angle + Math.PI * 1.45;
+  const tx = cx + Math.cos(tipAngle) * r;
+  const ty = cy + Math.sin(tipAngle) * r;
+  context.fillStyle = '#fff7ed';
+  context.beginPath();
+  context.arc(tx, ty, 3.8, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+}
+
+function drawArrhythmiaHeart(
+  context: CanvasRenderingContext2D,
+  state: ArrhythmiaHeartState,
+  phaseColor: string
+) {
+  context.clearRect(0, 0, 350, 315);
+  context.fillStyle = '#8b6178';
+  context.fill(vessels);
+  const wall = context.createLinearGradient(63, 40, 270, 268);
+  wall.addColorStop(0, '#d38b9b');
+  wall.addColorStop(1, '#a35773');
+  context.fillStyle = wall;
+  context.fill(outline);
+
+  const atrialActive = state.atrialMode !== 'idle' && state.atrialIntensity > 0.05;
+  const ventActive = state.ventricleMode !== 'idle';
+  for (const [index, chamber] of chambers.entries()) {
+    const atrial = index < 2;
+    context.fillStyle = chamber.base;
+    context.fill(chamber.path);
+    if (atrial && atrialActive) {
+      context.globalAlpha = 0.35 * state.atrialIntensity;
+      context.fillStyle = state.atrialMode === 'retrograde' ? '#2dd4bf' : '#42d0c4';
+      context.fill(chamber.path);
+      context.globalAlpha = 1;
+    } else if (!atrial && ventActive) {
+      context.globalAlpha =
+        state.ventricleMode === 'repol'
+          ? 0.34 * (1 - state.ventricleProgress)
+          : state.ventricleMode === 'vf-chaotic'
+            ? 0.36
+            : 0.38 * Math.max(0.25, state.ventricleProgress);
+      context.fillStyle =
+        state.ventricleMode === 'repol'
+          ? '#be9aff'
+          : state.ventricleMode === 'his-purkinje'
+            ? '#6daeff'
+            : '#f59e0b';
+      context.fill(chamber.path);
+      context.globalAlpha = 1;
+    }
+    context.fillStyle = '#ffe9f0';
+    context.font = 'bold 17px system-ui';
+    context.textAlign = 'center';
+    context.fillText(chamber.name, chamber.x, chamber.y);
+  }
+
+  // Базовые проводящие тракты и активация Гиса–Пуркинье
+  context.lineCap = 'round';
+  context.lineJoin = 'round';
+  for (const tract of tracts) {
+    context.lineWidth = 1.8;
+    context.strokeStyle = '#edc19c80';
+    context.stroke(tract.geometry);
+
+    if (tract.type === 'p' && state.atrialMode === 'sinus' && state.atrialIntensity > 0.05) {
+      context.lineWidth = 3.2;
+      context.strokeStyle = '#42d0c4';
+      context.setLineDash([tract.length * Math.min(1, state.atrialIntensity + 0.15), tract.length]);
+      context.stroke(tract.geometry);
+      context.setLineDash([]);
+    }
+    if (tract.type === 'qrs' && state.ventricleMode === 'his-purkinje' && state.ventricleProgress > tract.start) {
+      const extent = Math.min(1, (state.ventricleProgress - tract.start) / tract.span);
+      context.lineWidth = 3.4;
+      context.strokeStyle = '#6daeff';
+      context.setLineDash([tract.length * extent, tract.length]);
+      context.stroke(tract.geometry);
+      context.setLineDash([]);
+    }
+  }
+
+  // Механизм ФП: хаотические микро-волны в обоих предсердиях
+  if (state.atrialMode === 'afib-chaotic') {
+    const foci = [
+      { cx: 100, cy: 84, r: 16, speed: 1 },
+      { cx: 124, cy: 108, r: 13, speed: -1.3 },
+      { cx: 192, cy: 76, r: 17, speed: 1.4 },
+      { cx: 224, cy: 96, r: 15, speed: -1.1 },
+      { cx: 204, cy: 112, r: 12, speed: 1.7 },
+    ];
+    for (const f of foci) {
+      drawLoopArrow(context, f.cx, f.cy, f.r, state.reentryPhase * f.speed, '#2dd4bf', 2.2);
+    }
+  }
+
+  // Макро-re-entry в правом предсердии (трепетание предсердий)
+  if (state.reentryLoop === 'flutter-ra') {
+    drawLoopArrow(context, 108, 102, 24, state.reentryPhase, '#2dd4bf', 3.4);
+  }
+
+  // Микро-re-entry в АВ-узле (АВУРТ) + ретроградная волна вверх по предсердиям
+  if (state.reentryLoop === 'avnrt-av') {
+    drawLoopArrow(context, 155, 129, 13, state.reentryPhase, '#f5b94e', 3);
+    if (state.atrialMode === 'retrograde') {
+      context.strokeStyle = '#2dd4bf';
+      context.lineWidth = 2.6;
+      context.setLineDash([4, 4]);
+      for (const tx of [124, 155, 194]) {
+        context.beginPath();
+        context.moveTo(155, 122);
+        context.lineTo(tx, 76);
+        context.stroke();
+      }
+      context.setLineDash([]);
+    }
+  }
+
+  // Рубец и петля re-entry ЖТ в стенке ЛЖ
+  if (state.reentryLoop === 'vt-lv') {
+    context.fillStyle = '#4c1d24';
+    context.beginPath();
+    context.ellipse(224, 214, 15, 10, 0.35, 0, Math.PI * 2);
+    context.fill();
+    context.strokeStyle = '#fca5a5';
+    context.lineWidth = 1.2;
+    context.stroke();
+    drawLoopArrow(context, 224, 214, 24, state.reentryPhase, '#fbbf24', 3.2);
+  }
+
+  // Хаотические волны фибрилляции желудочков
+  if (state.ventricleMode === 'vf-chaotic') {
+    const vfLoops = [
+      { cx: 118, cy: 198, r: 18, speed: 1.2 },
+      { cx: 146, cy: 235, r: 16, speed: -1.5 },
+      { cx: 205, cy: 190, r: 19, speed: 1.4 },
+      { cx: 234, cy: 222, r: 17, speed: -1.3 },
+      { cx: 214, cy: 248, r: 14, speed: 1.8 },
+    ];
+    for (const f of vfLoops) {
+      drawLoopArrow(context, f.cx, f.cy, f.r, state.reentryPhase * f.speed, '#fb923c', 2.5);
+    }
+  }
+
+  // Очаг ЖЭС или идиовентрикулярного замещающего ритма и медленное миокардиальное проведение
+  if (state.ectopicOrigin && state.reentryLoop !== 'vt-lv') {
+    const { x: ox, y: oy, intensity } = state.ectopicOrigin;
+    context.fillStyle = `rgba(251, 191, 36, ${(0.35 * intensity).toFixed(2)})`;
+    context.beginPath();
+    context.arc(ox, oy, 10 + intensity * 6, 0, Math.PI * 2);
+    context.fill();
+    context.fillStyle = '#fbbf24';
+    context.beginPath();
+    context.arc(ox, oy, 4.5, 0, Math.PI * 2);
+    context.fill();
+
+    if (state.ventricleMode === 'ectopic-lv' || state.ventricleMode === 'escape-wide') {
+      const span = Math.max(0.15, state.ventricleProgress);
+      context.strokeStyle = '#f5b94e';
+      context.lineWidth = 2.8;
+      context.setLineDash([4, 4]);
+      for (const [dx, dy] of [[-58, -22], [-72, 6], [-48, 32], [22, -26], [24, 18]]) {
+        context.beginPath();
+        context.moveTo(ox, oy);
+        context.lineTo(ox + dx * span, oy + dy * span);
+        context.stroke();
+      }
+      context.setLineDash([]);
+    }
+  }
+
+  // СА- и АВ-узел
+  const saColor = state.saActive ? '#42d0c4' : '#edc19c';
+  if (state.saActive) {
+    context.fillStyle = '#42d0c445';
+    context.beginPath();
+    context.arc(92, 74, 13, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.fillStyle = saColor;
+  context.beginPath();
+  context.arc(92, 74, 5, 0, Math.PI * 2);
+  context.fill();
+
+  const avColor =
+    state.avNodeMode === 'blocked'
+      ? '#ff7676'
+      : state.avNodeMode === 'delay' || state.avNodeMode === 'reentry' || state.avNodeMode === 'filter'
+        ? '#f5b94e'
+        : state.avNodeMode === 'normal'
+          ? '#42d0c4'
+          : '#edc19c';
+  if (state.avIntensity > 0.35) {
+    context.fillStyle = avColor + '45';
+    context.beginPath();
+    context.arc(155, 129, 10 + state.avIntensity * 5, 0, Math.PI * 2);
+    context.fill();
+  }
+  context.fillStyle = avColor;
+  context.beginPath();
+  context.arc(155, 129, 5, 0, Math.PI * 2);
+  context.fill();
+
+  // Красный крест блока проведения
+  if (state.blockMarker?.active) {
+    const { x: bx, y: by } = state.blockMarker;
+    context.strokeStyle = '#ff7676';
+    context.lineWidth = 3.8;
+    context.beginPath();
+    context.moveTo(bx - 6, by - 6);
+    context.lineTo(bx + 6, by + 6);
+    context.moveTo(bx + 6, by - 6);
+    context.lineTo(bx - 6, by + 6);
+    context.stroke();
+  }
+
+  const labelDefs = [
+    { id: 'sa' as const, name: 'СА-узел', x: 12, y: 55, targetX: 85, targetY: 70, endX: 66 },
+    { id: 'av' as const, name: 'АВ-узел', x: 12, y: 140, targetX: 148, targetY: 129, endX: 70 },
+    { id: 'his' as const, name: 'Пучок Гиса', x: 250, y: 118, targetX: 170, targetY: 143, endX: 247 },
+    { id: 'branches' as const, name: 'Ножки пучка', x: 247, y: 173, targetX: 187, targetY: 180, endX: 244 },
+    { id: 'purkinje' as const, name: 'Волокна Пуркинье', x: 12, y: 295, targetX: 139, targetY: 248, endX: 145 },
+  ];
+  context.textAlign = 'left';
+  context.font = 'bold 13px system-ui';
+  for (const label of labelDefs) {
+    const active = state.activeLabels.includes(label.id);
+    context.strokeStyle = active ? phaseColor : '#a8b4ca';
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(label.endX, label.y - 5);
+    context.lineTo(label.targetX, label.targetY);
+    context.stroke();
+    context.fillStyle = active ? phaseColor : '#e3ebf9';
+    context.strokeStyle = '#151f33';
+    context.lineWidth = 3;
+    context.strokeText(label.name, label.x, label.y);
+    context.fillText(label.name, label.x, label.y);
+  }
+}
+
 export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
+  const [section, setSection] = useState<PhysiologySection>('conduction');
   const [pattern, setPattern] = useState<QrsPattern>('normal');
+  const [arrhythmiaId, setArrhythmiaId] = useState<PhysiologyArrhythmiaId>('afib');
   const [lead, setLead] = useState<PhysiologyLead>('II');
   const [compareV1V6, setCompareV1V6] = useState(false);
   const [showMobileExplanation, setShowMobileExplanation] = useState(false);
@@ -361,14 +741,51 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
   const clock = useRef(0);
   const ecg = useRef<HTMLCanvasElement>(null);
   const heart = useRef<HTMLCanvasElement>(null);
+
+  const isArrhythmia = section === 'arrhythmias';
+  const arrhythmiaMeta = ARRHYTHMIA_SCENARIOS[arrhythmiaId];
+  const totalDurationSec = isArrhythmia ? arrhythmiaMeta.durationSec : RR;
+  const keyCard = PHYSIOLOGY_KEY_CARDS[isArrhythmia ? arrhythmiaId : pattern];
+  const stripSource: PhysiologyStripSource = useMemo(
+    () =>
+      isArrhythmia
+        ? { kind: 'arrhythmia', id: arrhythmiaId }
+        : { kind: 'conduction', pattern },
+    [isArrhythmia, arrhythmiaId, pattern]
+  );
+
   const block = pattern === 'normal' ? undefined : scenarios[pattern];
   const timing = useMemo(() => getBeatTiming(RR, false, pattern), [pattern]);
-  const phases = useMemo(() => getPhases(timing, block), [timing, block]);
+  const conductionPhases = useMemo(() => getPhases(timing, block), [timing, block]);
   const intervals = getIntervals(timing);
-  const signal = useMemo(() => buildLeadSignal(pattern, lead), [pattern, lead]);
-  const signalV1 = useMemo(() => buildLeadSignal(pattern, 'V1'), [pattern]);
-  const signalV6 = useMemo(() => buildLeadSignal(pattern, 'V6'), [pattern]);
-  const phase = phases.find(item => cursor < item.end) ?? phases[phases.length - 1];
+
+  const conductionSignal = useMemo(() => buildLeadSignal(pattern, lead), [pattern, lead]);
+  const conductionV1 = useMemo(() => buildLeadSignal(pattern, 'V1'), [pattern]);
+  const conductionV6 = useMemo(() => buildLeadSignal(pattern, 'V6'), [pattern]);
+
+  const arrhythmiaSignal = useMemo(
+    () => (isArrhythmia ? buildArrhythmiaTrace(arrhythmiaId, lead) : []),
+    [isArrhythmia, arrhythmiaId, lead]
+  );
+  const arrhythmiaV1 = useMemo(
+    () => (isArrhythmia && compareV1V6 ? buildArrhythmiaTrace(arrhythmiaId, 'V1') : []),
+    [isArrhythmia, arrhythmiaId, compareV1V6]
+  );
+  const arrhythmiaV6 = useMemo(
+    () => (isArrhythmia && compareV1V6 ? buildArrhythmiaTrace(arrhythmiaId, 'V6') : []),
+    [isArrhythmia, arrhythmiaId, compareV1V6]
+  );
+
+  const clampedCursor = Math.min(cursor, totalDurationSec);
+  const conductionPhase =
+    conductionPhases.find(item => clampedCursor < item.end) ?? conductionPhases[conductionPhases.length - 1];
+  const arrhythmiaPhase = getArrhythmiaPhase(arrhythmiaId, clampedCursor);
+  const activePhase = isArrhythmia ? arrhythmiaPhase : conductionPhase;
+  const activePhases = isArrhythmia ? arrhythmiaMeta.phases : conductionPhases;
+  const arrhythmiaHeartState = useMemo(
+    () => (isArrhythmia ? getArrhythmiaHeartState(arrhythmiaId, clampedCursor) : null),
+    [isArrhythmia, arrhythmiaId, clampedCursor]
+  );
 
   const seek = (time: number) => {
     setPlaying(false);
@@ -380,9 +797,10 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
     if (!playing) return;
     let previous: number | undefined;
     let frame = 0;
+    const slowdown = isArrhythmia ? 2400 : 5000;
     const animate = (now: number) => {
       if (previous !== undefined) {
-        clock.current = (clock.current + Math.min(now - previous, 50) / 5000) % RR;
+        clock.current = (clock.current + Math.min(now - previous, 50) / slowdown) % totalDurationSec;
         setCursor(clock.current);
       }
       previous = now;
@@ -390,63 +808,165 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
     };
     frame = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(frame);
-  }, [playing]);
+  }, [playing, isArrhythmia, totalDurationSec]);
 
   useEffect(() => {
     const ecgContext = ecg.current?.getContext('2d');
     const heartContext = heart.current?.getContext('2d');
     ecgContext?.setTransform(2, 0, 0, 2, 0, 0);
     heartContext?.setTransform(2, 0, 0, 2, 0, 0);
-    if (ecgContext) {
-      drawEcg(
-        ecgContext,
-        cursor,
-        phase,
-        isDark,
-        signal,
-        timing,
-        compareV1V6 ? { activeLead: lead, v1: signalV1, v6: signalV6 } : undefined
-      );
+
+    if (isArrhythmia && arrhythmiaHeartState) {
+      if (ecgContext) {
+        drawArrhythmiaEcg(
+          ecgContext,
+          clampedCursor,
+          arrhythmiaPhase,
+          arrhythmiaMeta,
+          isDark,
+          arrhythmiaSignal,
+          compareV1V6 ? { activeLead: lead, v1: arrhythmiaV1, v6: arrhythmiaV6 } : undefined
+        );
+      }
+      if (heartContext) {
+        drawArrhythmiaHeart(heartContext, arrhythmiaHeartState, arrhythmiaPhase.color);
+      }
+    } else {
+      if (ecgContext) {
+        drawEcg(
+          ecgContext,
+          clampedCursor,
+          conductionPhase,
+          isDark,
+          conductionSignal,
+          timing,
+          compareV1V6 ? { activeLead: lead, v1: conductionV1, v6: conductionV6 } : undefined
+        );
+      }
+      if (heartContext) {
+        drawHeart(
+          heartContext,
+          conductionPhase,
+          (clampedCursor - conductionPhase.start) / (conductionPhase.end - conductionPhase.start),
+          block
+        );
+      }
     }
-    if (heartContext) drawHeart(heartContext, phase, (cursor - phase.start) / (phase.end - phase.start), block);
-  }, [cursor, isDark, phase, signal, signalV1, signalV6, timing, block, compareV1V6, lead]);
+  }, [
+    isArrhythmia,
+    clampedCursor,
+    isDark,
+    conductionPhase,
+    conductionSignal,
+    conductionV1,
+    conductionV6,
+    timing,
+    block,
+    arrhythmiaHeartState,
+    arrhythmiaPhase,
+    arrhythmiaMeta,
+    arrhythmiaSignal,
+    arrhythmiaV1,
+    arrhythmiaV6,
+    compareV1V6,
+    lead,
+  ]);
 
   return (
     <section aria-labelledby="physiology-title" className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2 text-slate-900 dark:text-slate-100 sm:px-5 sm:py-3.5">
       <div className="mx-auto max-w-[1260px] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 id="physiology-title" className="text-base font-extrabold sm:text-2xl">{scenarios[pattern].title}</h2>
-            <p className="hidden text-sm text-slate-600 sm:block dark:text-slate-300">Один синусовый цикл при {HEART_RATE} уд/мин. Выберите фазу или запустите замедленный показ.</p>
+          <div className="min-w-0">
+            <div role="tablist" aria-label="Раздел физиологии" className="mb-1 inline-flex max-w-full flex-wrap gap-1 rounded border border-slate-300/70 bg-slate-100/80 p-0.5 dark:border-slate-700 dark:bg-slate-800/80">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isArrhythmia}
+                onClick={() => {
+                  setSection('conduction');
+                  setPlaying(false);
+                  clock.current = 0;
+                  setCursor(0);
+                }}
+                className={`px-2.5 py-0.5 text-[11px] font-bold sm:text-xs ${!isArrhythmia ? 'syngo-btn-active' : 'syngo-btn'}`}
+              >
+                Проведение
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isArrhythmia}
+                onClick={() => {
+                  setSection('arrhythmias');
+                  setCompareV1V6(false);
+                  setLead('II');
+                  seek(0.25);
+                }}
+                className={`px-2.5 py-0.5 text-[11px] font-bold sm:text-xs ${isArrhythmia ? 'syngo-btn-red' : 'syngo-btn'}`}
+              >
+                Аритмии и АВ-блокады
+              </button>
+            </div>
+            <h2 id="physiology-title" className="text-base font-extrabold sm:text-2xl">
+              {isArrhythmia ? arrhythmiaMeta.title : scenarios[pattern].title}
+            </h2>
+            <p className="hidden text-sm text-slate-600 sm:block dark:text-slate-300">
+              {isArrhythmia
+                ? arrhythmiaMeta.subtitle
+                : `Один синусовый цикл при ${HEART_RATE} уд/мин. Выберите фазу или запустите замедленный показ.`}
+            </p>
           </div>
 
-          <div role="group" aria-label="Тип внутрижелудочкового проведения" className="flex flex-wrap gap-1.5">
-            {PATTERNS.map(item => (
-              <button key={item} type="button" aria-pressed={pattern === item}
-                className={`min-h-[38px] px-2.5 text-xs font-bold sm:min-h-[40px] sm:px-3 sm:text-sm ${pattern === item ? 'syngo-btn-red' : 'syngo-btn'}`}
-                onClick={() => {
-                  setPattern(item);
-                  setLead(item === 'normal' ? 'II' : 'V1');
-                  const isWideScreen = typeof window !== 'undefined' && window.innerWidth >= 1024;
-                  setCompareV1V6(item !== 'normal' && isWideScreen);
-                  const selected = getBeatTiming(RR, false, item);
-                  seek(selected.qrsOnset + (selected.j - selected.qrsOnset) * 0.75);
-                }}>
-                {scenarios[item].label}
-              </button>
-            ))}
-          </div>
+          {!isArrhythmia ? (
+            <div role="group" aria-label="Тип внутрижелудочкового проведения" className="flex flex-wrap gap-1.5">
+              {PATTERNS.map(item => (
+                <button key={item} type="button" aria-pressed={pattern === item}
+                  className={`min-h-[36px] px-2.5 text-xs font-bold sm:min-h-[40px] sm:px-3 sm:text-sm ${pattern === item ? 'syngo-btn-red' : 'syngo-btn'}`}
+                  onClick={() => {
+                    setPattern(item);
+                    setLead(item === 'normal' ? 'II' : 'V1');
+                    const isWideScreen = typeof window !== 'undefined' && window.innerWidth >= 1024;
+                    setCompareV1V6(item !== 'normal' && isWideScreen);
+                    const selected = getBeatTiming(RR, false, item);
+                    seek(selected.qrsOnset + (selected.j - selected.qrsOnset) * 0.75);
+                  }}>
+                  {scenarios[item].label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div role="group" aria-label="Выбор аритмии или АВ-блокады" className="flex w-full min-w-0 max-w-full flex-nowrap gap-1.5 overflow-x-auto pb-1 lg:w-auto lg:flex-wrap lg:pb-0">
+              {ARRHYTHMIA_ORDER.map(id => {
+                const item = ARRHYTHMIA_SCENARIOS[id];
+                const active = arrhythmiaId === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setArrhythmiaId(id);
+                      seek(item.phases[0].start + (item.phases[0].end - item.phases[0].start) * 0.35);
+                    }}
+                    className={`min-h-[36px] shrink-0 px-2.5 text-xs font-bold sm:min-h-[38px] ${active ? 'syngo-btn-red' : 'syngo-btn'}`}
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Единая рабочая станция: схема проведения + ЭКГ на общей шкале времени */}
         <div className="syngo-panel overflow-hidden rounded-md border shadow-sm">
           {/* Верхняя общая панель фаз и шкалы времени */}
           <div className="border-b border-slate-300/60 px-2.5 py-2 dark:border-slate-700/70">
-            <div role="group" aria-label="Фазы синусового цикла" className="flex flex-nowrap gap-1 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
-              {phases.map(item => (
-                <button key={item.id} type="button" aria-pressed={phase.id === item.id}
-                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-2.5 py-1 text-xs font-bold sm:min-h-[38px] sm:px-3 ${phase.id === item.id ? 'syngo-btn-active' : 'syngo-btn'}`}
-                  onClick={() => seek(item.start + (item.end - item.start) * (block && item.id === 'qrs' ? 0.75 : 0.5))}>
+            <div role="group" aria-label={isArrhythmia ? 'Фазы механизма аритмии' : 'Фазы синусового цикла'} className="flex flex-nowrap gap-1 overflow-x-auto pb-1 sm:flex-wrap sm:pb-0">
+              {activePhases.map(item => (
+                <button key={item.id} type="button" aria-pressed={activePhase.id === item.id}
+                  className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 px-2.5 py-1 text-xs font-bold sm:min-h-[38px] sm:px-3 ${activePhase.id === item.id ? 'syngo-btn-active' : 'syngo-btn'}`}
+                  onClick={() => seek(item.start + (item.end - item.start) * (!isArrhythmia && block && item.id === 'qrs' ? 0.75 : 0.5))}>
                   <span aria-hidden="true" className="h-2 w-2 rounded-full border border-black/20" style={{ backgroundColor: item.color }} />
                   {item.label}
                 </button>
@@ -465,26 +985,32 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
                   <RotateCcw aria-hidden="true" size={16} />
                 </button>
               </div>
-              <input type="range" aria-label="Время внутри синусового цикла" min={0} max={milliseconds(RR)} step={1}
-                value={milliseconds(cursor)} onChange={event => seek(Number(event.target.value) / 1000)}
+              <input type="range" aria-label="Время внутри цикла" min={0} max={milliseconds(totalDurationSec)} step={1}
+                value={milliseconds(clampedCursor)} onChange={event => seek(Number(event.target.value) / 1000)}
                 className="h-7 min-w-[120px] flex-1 cursor-pointer accent-blue-600 dark:accent-sky-400" />
-              <span className="font-mono text-xs font-bold tabular-nums">{milliseconds(cursor)} / {milliseconds(RR)} мс</span>
+              <span className="font-mono text-xs font-bold tabular-nums">{milliseconds(clampedCursor)} / {milliseconds(totalDurationSec)} мс</span>
             </div>
           </div>
 
           <div className="grid items-stretch lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
             <figure className="flex flex-col justify-between bg-[#151f33] text-slate-100 lg:border-r lg:border-slate-700">
-              <figcaption className="flex items-center justify-between border-b border-slate-700 px-3 py-1.5 text-xs font-semibold sm:text-sm">
-                <span>Проводящая система сердца</span>
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10.5px] font-bold" style={{ color: phase.color }}>
-                  {phase.label}
+              <figcaption className="flex items-center justify-between gap-2 border-b border-slate-700 px-3 py-1.5 text-xs font-semibold sm:text-sm">
+                <span className="truncate">{isArrhythmia ? 'Механизм на схеме сердца' : 'Проводящая система сердца'}</span>
+                <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10.5px] font-bold" style={{ color: activePhase.color }}>
+                  {activePhase.label}
                 </span>
               </figcaption>
-              <canvas ref={heart} width={700} height={630} role="img" aria-label={'Схема сердца. ' + phase.title}
+              <canvas ref={heart} width={700} height={630} role="img" aria-label={'Схема сердца. ' + activePhase.title}
                 className="mx-auto block h-auto max-h-[156px] w-auto max-w-full sm:max-h-none sm:w-full sm:max-w-[360px]" />
               <p className="hidden border-t border-slate-700 px-3 py-2 text-xs leading-relaxed text-slate-300 sm:block">
-                ПП и ЛП — правое и левое предсердия. ПЖ и ЛЖ — правый и левый желудочки.
-                {block && <span className="mt-1 block"><span className="font-bold text-red-300">×</span> — место блокады. <span className="text-amber-300">Жёлтые штрихи</span> — позднее проведение через миокард.</span>}
+                {isArrhythmia && arrhythmiaHeartState
+                  ? arrhythmiaHeartState.legendNote
+                  : (
+                    <>
+                      ПП и ЛП — правое и левое предсердия. ПЖ и ЛЖ — правый и левый желудочки.
+                      {block && <span className="mt-1 block"><span className="font-bold text-red-300">×</span> — место блокады. <span className="text-amber-300">Жёлтые штрихи</span> — позднее проведение через миокард.</span>}
+                    </>
+                  )}
               </p>
             </figure>
 
@@ -533,26 +1059,60 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
                   width={1160}
                   height={404}
                   role="img"
-                  aria-label={'Синтетическая ЭКГ ' + lead + (compareV1V6 ? ' (синхронное сравнение пары)' : '') + '. Выделен участок «' + phase.label + '».'}
+                  aria-label={'Синтетическая ЭКГ ' + lead + (compareV1V6 ? ' (синхронное сравнение пары)' : '') + '. Выделен участок «' + activePhase.label + '».'}
                   className="block h-auto w-full border-y border-slate-400/40"
                 />
-                <dl className="grid grid-cols-3 gap-1 px-3 py-1.5 text-center text-xs">
-                  {intervals.map(interval => (
-                    <div key={interval.label}>
-                      <dt className="inline font-semibold">{interval.label}</dt>{' '}
-                      <dd className="inline tabular-nums">{milliseconds(interval.end - interval.start)} мс</dd>
-                    </div>
-                  ))}
-                </dl>
+                {isArrhythmia ? (
+                  <dl className="grid grid-cols-1 gap-1 px-3 py-1.5 text-center text-xs sm:grid-cols-3">
+                    {arrhythmiaMeta.summaryMetrics.map(metric => (
+                      <div key={metric.label}>
+                        <dt className="inline font-semibold">{metric.label}:</dt>{' '}
+                        <dd className="inline font-mono font-bold text-slate-800 dark:text-slate-100">{metric.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <dl className="grid grid-cols-3 gap-1 px-3 py-1.5 text-center text-xs">
+                    {intervals.map(interval => (
+                      <div key={interval.label}>
+                        <dt className="inline font-semibold">{interval.label}</dt>{' '}
+                        <dd className="inline tabular-nums">{milliseconds(interval.end - interval.start)} мс</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
               </figure>
+
+              {/* Шпаргалка ключевых признаков на широком экране (выравнивает высоту со схемой сердца) */}
+              <div
+                data-physiology-key-card="true"
+                className="hidden border-t border-slate-300/60 bg-slate-50/70 px-3 py-2.5 text-xs lg:block dark:border-slate-700/70 dark:bg-slate-900/50"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5">
+                  <span className="font-bold text-slate-900 dark:text-slate-100">
+                    Ключевые признаки на ЭКГ
+                  </span>
+                  <span className="syngo-inset px-2 py-0.5 text-[10.5px] font-bold text-sky-900 dark:text-sky-300">
+                    {keyCard.mechanismBadge}
+                  </span>
+                </div>
+                <ul className="list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-200">
+                  {keyCard.criteria.map((item, idx) => (
+                    <li key={idx}>{item}</li>
+                  ))}
+                </ul>
+                <p className="mt-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+                  <strong>Дифдиагноз:</strong> {keyCard.differential}
+                </p>
+              </div>
             </div>
           </div>
         </div>
 
         {/* Пояснение фазы: на телефоне раскрывается под схемой и ЭКГ, на ПК всегда открыто */}
-        <div className="syngo-panel rounded-md border border-l-4 px-3 py-2 sm:py-2.5" style={{ borderLeftColor: phase.color }}>
+        <div className="syngo-panel rounded-md border border-l-4 px-3 py-2 sm:py-2.5" style={{ borderLeftColor: activePhase.color }}>
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold sm:text-base">{phase.title}</h3>
+            <h3 className="text-sm font-bold sm:text-base">{activePhase.title}</h3>
             <button
               type="button"
               aria-expanded={showMobileExplanation}
@@ -563,10 +1123,23 @@ export function PhysiologyPanel({ isDark }: { isDark: boolean }) {
               {showMobileExplanation ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
           </div>
-          <p className={`${showMobileExplanation ? 'block' : 'hidden'} mt-1 text-sm leading-relaxed text-slate-700 md:block dark:text-slate-200`}>
-            {phase.description}
-          </p>
+          <div className={`${showMobileExplanation ? 'block' : 'hidden'} mt-1 space-y-1.5 text-sm leading-relaxed text-slate-700 md:block dark:text-slate-200`}>
+            <p>{activePhase.description}</p>
+            {isArrhythmia && (
+              <p className="border-t border-slate-300/60 pt-1 text-xs font-medium text-slate-600 dark:border-slate-700/70 dark:text-slate-300">
+                <strong>Клинический акцент:</strong> {arrhythmiaMeta.clinicalNote}
+              </p>
+            )}
+          </div>
         </div>
+
+        <PhysiologyEcgStrip
+          source={stripSource}
+          title={isArrhythmia ? arrhythmiaMeta.shortLabel : scenarios[pattern].label}
+          cursorSec={clampedCursor}
+          windowDurationSec={totalDurationSec}
+          onSeek={seek}
+        />
 
         <p className="pb-2 text-xs text-slate-600 dark:text-slate-300">
           Учебная схема и синтетическая ЭКГ.{' '}

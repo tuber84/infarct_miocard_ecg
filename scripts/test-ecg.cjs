@@ -26,6 +26,16 @@ const {
 } = require('../src/core/ecg/ecgEngine.ts');
 const { CORONARY_CASES, resolveCaseForDominance, STANDARD_LEADS, EXTRA_LEADS } = require('../src/core/content/coronaryCases.ts');
 const { sampleArtifactMv } = require('../src/core/ecg/artifacts.ts');
+const {
+  ARRHYTHMIA_ORDER,
+  ARRHYTHMIA_SCENARIOS,
+  PHYSIOLOGY_KEY_CARDS,
+  buildArrhythmiaTrace,
+  buildPhysiologyStripTrace,
+  getArrhythmiaHeartState,
+  getArrhythmiaPhase,
+  sampleArrhythmiaMv,
+} = require('../src/core/ecg/arrhythmiaPhysiology.ts');
 const options = { aivr: false, artifacts: false };
 const rates = [40, 45, 54, 72, 95, 135, 150];
 const close = (a, b, tolerance, context) => assert.ok(Math.abs(a - b) <= tolerance, `${context}: ${a} ≠ ${b}`);
@@ -317,4 +327,76 @@ test('Электродная модель артефактов: детермин
   const sigOffset = generateLeadSignal('II', undefined, stage, 1, 1000, 72, artOpts, 2);
   const sigFull = generateLeadSignal('II', undefined, stage, 3, 1000, 72, artOpts, 0);
   close(sigOffset[0], sigFull[2000], 1e-6, 'Стык timeOffsetSec=2 с непрерывной записью');
+});
+
+test('Электрофизиология аритмий: 8 сценариев, конечность сигнала, ФП, трепетание, АВ-блок III и механизмы сердца', () => {
+  assert.equal(ARRHYTHMIA_ORDER.length, 8);
+  const leads = ['II', 'V1', 'V6'];
+  for (const id of ARRHYTHMIA_ORDER) {
+    const meta = ARRHYTHMIA_SCENARIOS[id];
+    assert.ok(meta && meta.durationSec > 1.5, `${id}: некорректная длительность`);
+    assert.ok(meta.phases.length >= 2, `${id}: недостаточно фаз`);
+    assert.equal(meta.phases[0].start, 0, `${id}: первая фаза должна начинаться с 0`);
+    assert.equal(meta.phases[meta.phases.length - 1].end, meta.durationSec, `${id}: последняя фаза должна заканчиваться на durationSec`);
+
+    for (const lead of leads) {
+      const trace = buildArrhythmiaTrace(id, lead, 600);
+      assert.equal(trace.length, 601);
+      let min = Infinity;
+      let max = -Infinity;
+      for (const v of trace) {
+        assert.ok(Number.isFinite(v), `${id} ${lead}: нечисловой отсчёт`);
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+      assert.ok(max - min > 0.25, `${id} ${lead}: слишком малый размах сигнала ${max - min}`);
+    }
+
+    const midState = getArrhythmiaHeartState(id, meta.durationSec * 0.5);
+    assert.ok(midState.legendNote.length > 10);
+    assert.ok(getArrhythmiaPhase(id, 0.1));
+  }
+
+  // ФП: волны f между комплексами (особенно в V1) при отсутствии плоской линии
+  const afibBaseline = sampleArrhythmiaMv('afib', 1.12, 'V1');
+  const afibBaseline2 = sampleArrhythmiaMv('afib', 1.18, 'V1');
+  assert.notEqual(afibBaseline, afibBaseline2, 'При ФП должны присутствовать непрерывные волны f');
+
+  // Трепетание: пилообразные волны F
+  const fl1 = sampleArrhythmiaMv('aflutter', 0.05, 'II');
+  const fl2 = sampleArrhythmiaMv('aflutter', 0.15, 'II');
+  assert.ok(Math.abs(fl1 - fl2) > 0.05, 'При трепетании должны меняться волны F');
+
+  // Полная АВ-блокада III: постоянный маркер блокады и эктопический очаг замещения
+  const av3State = getArrhythmiaHeartState('av_block_3', 0.55);
+  assert.equal(av3State.blockMarker?.active, true);
+  assert.ok(av3State.ectopicOrigin);
+
+  // ЖТ и ФЖ: петля re-entry в ЛЖ и хаотический режим желудочков
+  assert.equal(getArrhythmiaHeartState('vt', 0.5).reentryLoop, 'vt-lv');
+  assert.equal(getArrhythmiaHeartState('vf', 0.5).ventricleMode, 'vf-chaotic');
+
+  // Длинная 10-секундная плёнка для 3 режимов проведения и 8 аритмий, плюс шпаргалки критериев
+  const stripSources = [
+    { kind: 'conduction', pattern: 'normal', key: 'normal' },
+    { kind: 'conduction', pattern: 'rbbb', key: 'rbbb' },
+    { kind: 'conduction', pattern: 'lbbb', key: 'lbbb' },
+    ...ARRHYTHMIA_ORDER.map((id) => ({ kind: 'arrhythmia', id, key: id })),
+  ];
+  for (const src of stripSources) {
+    assert.ok(PHYSIOLOGY_KEY_CARDS[src.key].criteria.length >= 2, `${src.key}: нет критериев`);
+    const trace10s = buildPhysiologyStripTrace(src, 'II', 10, 125);
+    assert.equal(trace10s.length, 1251, `${src.key}: неверная длина 10-с плёнки`);
+    const secondHalf = trace10s.slice(625);
+    let min = Infinity;
+    let max = -Infinity;
+    for (const v of trace10s) {
+      assert.ok(Number.isFinite(v), `${src.key}: нечисловой отсчёт на плёнке`);
+    }
+    for (const v of secondHalf) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    assert.ok(max - min > 0.25, `${src.key}: сигнал затухает во второй половине 10-с плёнки (${max - min})`);
+  }
 });

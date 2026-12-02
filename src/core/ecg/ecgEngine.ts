@@ -252,7 +252,7 @@ interface NormalLeadShape {
   t: number;
 }
 
-const NORMAL_LEAD_BASE: Record<LeadId, NormalLeadShape> = {
+export const NORMAL_LEAD_BASE: Record<LeadId, NormalLeadShape> = {
   I: { p: 0.1, q: -0.06, r: 0.65, s: -0.1, t: 0.22 },
   II: { p: 0.14, q: -0.05, r: 0.95, s: -0.12, t: 0.28 },
   III: { p: 0.05, q: -0.04, r: 0.42, s: -0.15, t: 0.1 },
